@@ -1,9 +1,17 @@
 """Alerta de VitaPlus y reglas que deciden si merece un aviso (decisión 29)."""
 
+import logging
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+)
 
 from core.errores import ErrorConfiguracion
 from core.tipos import NombrePersona, ReglaId, Uuid
@@ -12,10 +20,13 @@ __all__ = ["SEVERIDAD_CRITICA", "Alerta", "ReglasAviso", "es_grave", "es_recient
 
 SEVERIDAD_CRITICA = "critical"
 
+logger = logging.getLogger(__name__)
+
 _REGLA = TypeAdapter(ReglaId)
 
 # Las mismas que admite el CHECK de `callbot_call.alert_severity`.
 Severidad = Literal["info", "low", "medium", "high", "critical"]
+_SEVERIDADES = frozenset(get_args(Severidad))
 
 
 class Alerta(BaseModel):
@@ -31,6 +42,21 @@ class Alerta(BaseModel):
     # reciente (ante la duda, mejor avisar de un SOS).
     antiguedad_segundos: int
     persona_nombre: NombrePersona = Field(repr=False)
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _normalizar_severidad(cls, valor: object) -> str:
+        """Normaliza la severidad; una desconocida cuenta como crítica.
+
+        Mejor una llamada de más que un SOS perdido (se afina con Jaime). Solo
+        se registra un código fijo: ni el valor recibido ni datos de la alerta.
+        """
+        if isinstance(valor, str):
+            normalizada = valor.strip().lower()
+            if normalizada in _SEVERIDADES:
+                return normalizada
+        logger.warning("severidad_desconocida")
+        return SEVERIDAD_CRITICA
 
 
 @dataclass(frozen=True)

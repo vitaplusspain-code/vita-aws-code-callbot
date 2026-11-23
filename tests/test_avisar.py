@@ -142,6 +142,19 @@ def test_una_alerta_no_critica_de_una_regla_que_siempre_avisa_llama() -> None:
     assert desenlace.resultado is Resultado.LLAMADA
 
 
+def test_una_alerta_de_severidad_desconocida_si_llama() -> None:
+    alerta = Alerta.model_validate(
+        ALERTA.model_dump() | {"severity": "urgent", "rule_id": "otra"}
+    )
+    canal = CanalFalso()
+
+    desenlace = _servicio(_repositorio(alerta), canal).avisar(ALERTA_ID)
+
+    assert alerta.severity == "critical"
+    assert desenlace.resultado is Resultado.LLAMADA
+    assert len(canal.llamadas) == 1
+
+
 def test_sin_consentimiento_no_llama() -> None:
     repositorio = _repositorio()
     repositorio.consentimientos = {(PERSONA_ID, "calls")}

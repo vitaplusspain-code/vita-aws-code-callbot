@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 from pydantic import ValidationError
 
@@ -6,6 +8,14 @@ from core.errores import ErrorConfiguracion
 
 ALERTA_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 PERSONA_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+
+@pytest.fixture(autouse=True)
+def _logs_del_core_hacia_caplog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El handler de Lambda redirige el logger `core`; aquí vuelve a `logging`."""
+    nucleo = logging.getLogger("core")
+    monkeypatch.setattr(nucleo, "handlers", [])
+    monkeypatch.setattr(nucleo, "propagate", True)
 
 
 def _alerta(**cambios: object) -> Alerta:
@@ -35,10 +45,48 @@ def test_alerta_acepta_las_severidades_de_la_tabla_de_llamadas(severidad: str) -
     assert _alerta(severity=severidad).severity == severidad
 
 
-@pytest.mark.parametrize("severidad", ["CRITICAL", "urgent", ""])
-def test_alerta_con_severidad_desconocida_es_invalida(severidad: str) -> None:
-    with pytest.raises(ValidationError):
-        _alerta(severity=severidad)
+@pytest.mark.parametrize(
+    ("recibida", "esperada"),
+    [
+        (" High ", "high"),
+        ("CRITICAL", "critical"),
+        ("  Low  ", "low"),
+        ("Info", "info"),
+    ],
+)
+def test_alerta_normaliza_mayusculas_y_espacios_de_la_severidad(
+    recibida: str, esperada: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="core.alerta"):
+        alerta = _alerta(severity=recibida)
+
+    assert alerta.severity == esperada
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("recibida", ["urgent", "", "   ", None, 3, "alta-gravedad"])
+def test_severidad_desconocida_se_trata_como_critical_y_avisa_sin_el_valor(
+    recibida: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="core.alerta"):
+        alerta = _alerta(severity=recibida)
+
+    assert alerta.severity == "critical"
+    (registro,) = caplog.records
+    assert registro.levelno == logging.WARNING
+    assert registro.getMessage() == "severidad_desconocida"
+    texto = caplog.text
+    assert "Carmen" not in texto
+    assert ALERTA_ID not in texto
+    if isinstance(recibida, str) and recibida.strip():
+        assert recibida not in texto
+
+
+def test_alerta_con_severidad_desconocida_es_grave_y_reciente() -> None:
+    alerta = _alerta(severity="urgent", rule_id="otra")
+
+    assert es_grave(alerta, REGLAS)
+    assert es_reciente(alerta, REGLAS)
 
 
 def test_alerta_con_campo_extra_es_invalida() -> None:

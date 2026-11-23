@@ -409,7 +409,6 @@ def test_alerta_abierta_con_varias_filas_es_error() -> None:
     "cambio",
     [
         {"persona_nombre": "Carmen 2"},
-        {"severity": "gravisima"},
         {"person_id": "no-es-uuid"},
         {"antiguedad_segundos": "doce"},
         {"campo_extra": "x"},
