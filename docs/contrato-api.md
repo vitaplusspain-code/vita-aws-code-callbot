@@ -107,3 +107,26 @@ En la demo **cada petición aceptada es una llamada**: no hay protección contra
 ## Probar en local
 
 `events/aviso-alerta.json` (forma de producción, con un UUID inventado) y `events/aviso-demo.json` son eventos de ejemplo de API Gateway para `sam local invoke` (los pasos están en la guía de despliegue del repo de infraestructura). La clave que lleva es ficticia.
+
+## Entrada por SNS (decisión 42)
+
+Además de `POST /avisos`, el aviso llega por el topic `vita-dev-alerts` (eu-west-1): el rule-engine publica cada alerta ahí tras guardarla y la Lambda `vita-dev-callbot-avisar-sns` (`handlers/avisar_sns.py`) está suscrita (la suscripción y su filtro por atributos los mantiene VitaPlus). `POST /avisos` queda para pruebas y demo. Los dos caminos usan el mismo caso de uso (`handlers/servicio_aviso.py`), con los mismos interruptores y filtros.
+
+**Solo se usa el id de la alerta**; el resto del mensaje (la fila de la alerta y los datos de los cuidadores) se ignora y nunca se registra. El id se busca, en este orden, en:
+
+1. El atributo de mensaje `alert_id` o `alertId` (`MessageAttributes.<nombre>.Value`).
+2. El cuerpo JSON: `alert_id` o `alertId`, y después `id`, en el objeto raíz, en `alert`, en `detail`, en `data` y en `detail.alert` / `data.alert`. No se mira dentro de listas ni más hondo. El `id` del objeto `alert` gana al `id` del sobre.
+
+Debe ser un UUID (se pasa a minúsculas). Campo pendiente de confirmar con Jaime.
+
+| Situación | Qué hace |
+|---|---|
+| Mensaje sin JSON, sin id o con id que no es UUID, o de más de 256 KiB | Registra `aviso_sns_descartado` (solo el código) y descarta; no reintenta. |
+| Alerta con datos mal formados en la base | Registra `aviso_fallido` y descarta. |
+| `LLAMADAS_ACTIVAS` distinto de `true` | Registra `aviso_sns_descartado` (`llamadas_desactivadas`) y descarta. |
+| Alerta cerrada, antigua, sin consentimiento o fuera de la lista blanca | Igual que `POST /avisos`: no llama; queda en el log `aviso_procesado` con el resultado. |
+| Varios `Records` | Procesa todos; un fallo no corta a los demás. |
+| Fallo transitorio (Aurora, configuración, imprevisto) | Lanza `ErrorEntradaSns` con texto fijo y sin el mensaje original, para que Lambda reintente (2 reintentos, 900 s como máximo). El reintento no duplica llamadas (la llamada se reserva de forma atómica por alerta), pero **solo recupera los fallos anteriores a la reserva**: si falla después (al iniciar la llamada o por timeout), el reintento devuelve `YA_AVISADA` y no llama. |
+| Fallo de Connect | Como en HTTP: queda en `callbot_call` como fallido y no se reintenta. |
+
+`events/aviso-sns.json` es un evento de SNS con datos inventados para `sam local invoke` y para los tests.
