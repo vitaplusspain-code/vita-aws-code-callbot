@@ -21,6 +21,7 @@ from core.errores import (
     ErrorConfiguracion,
     ErrorConnect,
 )
+from handlers.servicio_aviso import servicio_aviso
 from tests.dobles import CanalFalso, RepositorioFalso
 
 ALERT_ID = "0b6f1c1e-4a52-4d0e-9d6a-1f2b3c4d5e6f"
@@ -355,11 +356,11 @@ def test_servicio_se_crea_una_vez_y_limpiar_cache_lo_olvida(
     repo: RepositorioFalso,
 ) -> None:
     _lanzar(_evento())
-    primero = modulo._servicio_aviso()
+    primero = servicio_aviso()
 
-    assert modulo._servicio_aviso() is primero
+    assert servicio_aviso() is primero
     modulo.limpiar_cache()
-    assert modulo._servicio_aviso() is not primero
+    assert servicio_aviso() is not primero
 
 
 def test_fallo_de_construccion_no_se_cachea(

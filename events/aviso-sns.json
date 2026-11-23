@@ -1,0 +1,25 @@
+{
+  "Records": [
+    {
+      "EventSource": "aws:sns",
+      "EventVersion": "1.0",
+      "EventSubscriptionArn": "arn:aws:sns:eu-west-1:000000000000:vita-dev-alerts:00000000-0000-0000-0000-000000000000",
+      "Sns": {
+        "Type": "Notification",
+        "MessageId": "00000000-0000-0000-0000-000000000001",
+        "TopicArn": "arn:aws:sns:eu-west-1:000000000000:vita-dev-alerts",
+        "Subject": null,
+        "Message": "{\"id\": \"0b6f1c1e-4a52-4d0e-9d6a-1f2b3c4d5e6f\", \"rule_id\": \"sos\", \"severity\": \"critical\", \"status\": \"open\", \"caregivers\": [{\"name\": \"Cuidador Ficticio\", \"phone\": \"+447700900001\"}]}",
+        "Timestamp": "2026-11-23T10:00:00.000Z",
+        "SignatureVersion": "1",
+        "Signature": "FIRMA-DE-EJEMPLO",
+        "SigningCertUrl": "https://sns.eu-west-1.amazonaws.com/SimpleNotificationService-ejemplo.pem",
+        "UnsubscribeUrl": "https://sns.eu-west-1.amazonaws.com/?Action=Unsubscribe&SubscriptionArn=ejemplo",
+        "MessageAttributes": {
+          "status": {"Type": "String", "Value": "open"},
+          "severity": {"Type": "String", "Value": "critical"}
+        }
+      }
+    }
+  ]
+}

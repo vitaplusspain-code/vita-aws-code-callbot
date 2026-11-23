@@ -12,10 +12,8 @@ from typing import Any
 
 from aws_lambda_powertools import Logger
 
-from adapters.aurora import AuroraAdapter
 from adapters.connect import ConnectAdapter
 from adapters.persona_en_memoria import PersonaEnMemoria
-from core.avisar import ServicioAviso
 from core.aviso import (
     TAMANO_MAXIMO_CUERPO,
     Aviso,
@@ -24,7 +22,6 @@ from core.aviso import (
 )
 from core.errores import (
     AvisoInvalido,
-    DatosInvalidos,
     ErrorBaseDatos,
     ErrorCallbot,
     ErrorConfiguracion,
@@ -40,8 +37,9 @@ from handlers.config import (
     demo_activa,
     lista_blanca_desde_entorno,
     llamadas_activas,
-    reglas_desde_entorno,
 )
+from handlers.servicio_aviso import avisar_alerta
+from handlers.servicio_aviso import limpiar_cache as limpiar_cache_servicio
 
 __all__ = ["handler", "limpiar_cache"]
 
@@ -85,22 +83,10 @@ def _dependencias() -> _Dependencias:
     )
 
 
-@functools.cache
-def _servicio_aviso() -> ServicioAviso:
-    """Crea el servicio de la ruta `alert_id` en la primera petición."""
-    # TODO: al borrar la demo, un solo ConnectAdapter
-    return ServicioAviso(
-        repositorio=AuroraAdapter.desde_entorno(os.environ),
-        canal=ConnectAdapter.desde_entorno(os.environ),
-        lista_blanca=lista_blanca_desde_entorno(os.environ),
-        reglas=reglas_desde_entorno(os.environ),
-    )
-
-
 def limpiar_cache() -> None:
     """Olvida las dependencias creadas (para tests)."""
     _dependencias.cache_clear()
-    _servicio_aviso.cache_clear()
+    limpiar_cache_servicio()
 
 
 def _respuesta(estado: int, datos: Mapping[str, Any]) -> dict[str, Any]:
@@ -152,19 +138,7 @@ def _lanzar(evento: object) -> dict[str, Any]:
 
 def _avisar_alerta(aviso: AvisoAlerta) -> dict[str, Any]:
     """Ruta de VitaPlus: misma respuesta sea cual sea el desenlace."""
-    try:
-        desenlace = _servicio_aviso().avisar(aviso.alert_id)
-    except DatosInvalidos:
-        # Datos mal formados: reintentar no sirve y el cliente no debe notarlo.
-        logger.error(
-            "aviso_fallido",
-            extra={"codigo": DatosInvalidos.codigo, "alert_id": aviso.alert_id},
-        )
-        return _respuesta(202, {"estado": "recibido"})
-    logger.info(
-        "aviso_procesado",
-        extra={"resultado": desenlace.resultado.value, "alert_id": aviso.alert_id},
-    )
+    avisar_alerta(aviso.alert_id)
     return _respuesta(202, {"estado": "recibido"})
 
 
