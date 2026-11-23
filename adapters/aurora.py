@@ -21,7 +21,8 @@ __all__ = [
     "CODIGOS_AWS_CONOCIDOS",
     "CONFIG_AURORA",
     "ESPERAS_REANUDACION",
-    "ESQUEMA",
+    "ESQUEMA_CALLBOT",
+    "ESQUEMA_PUBLICO",
     "VARIABLES_AURORA",
     "VAR_BASE",
     "VAR_CLUSTER",
@@ -77,24 +78,28 @@ CODIGOS_AWS_CONOCIDOS = (
     "ThrottlingException",
 )
 
-# Único sitio donde se fija el esquema; los SQL de abajo se montan una vez al
-# importar el módulo, nunca con datos de entrada (esos van como parámetros).
-ESQUEMA = "public"
+# Únicos sitios donde se fijan los esquemas (decisión 39): las tablas `callbot_*`
+# viven en `callbot`; en `public` solo se inserta en `audit_log`. Los SQL de abajo
+# se montan una vez al importar el módulo, nunca con datos de entrada (esos van
+# como parámetros).
+ESQUEMA_CALLBOT = "callbot"
+ESQUEMA_PUBLICO = "public"
 
 SQL_REGISTRAR_RECEPCION = (
-    f"INSERT INTO {ESQUEMA}.audit_log (action, detail) "
+    f"INSERT INTO {ESQUEMA_PUBLICO}.audit_log (action, detail) "
     "VALUES ('callbot.alert_received', jsonb_build_object('alert_id', :alert_id))"
 )
 SQL_ALERTA_ABIERTA = (
     "SELECT a.id AS alert_id, a.person_id, a.rule_id, a.severity, "
-    "floor(extract(epoch from now() - a.opened_at))::int AS antiguedad_segundos, "
+    "CAST(floor(extract(epoch from now() - a.opened_at)) AS integer) "
+    "AS antiguedad_segundos, "
     "p.given_name AS persona_nombre "
-    f"FROM {ESQUEMA}.callbot_open_alert a "
-    f"JOIN {ESQUEMA}.callbot_person p ON p.id = a.person_id "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_open_alert a "
+    f"JOIN {ESQUEMA_CALLBOT}.callbot_person p ON p.id = a.person_id "
     "WHERE a.id = :alert_id"
 )
 SQL_CONSENTIMIENTO = (
-    f"SELECT granted FROM {ESQUEMA}.callbot_consent "
+    f"SELECT granted FROM {ESQUEMA_CALLBOT}.callbot_consent "
     "WHERE person_id = :person_id AND scope = :scope "
     # Con dos filas en el mismo instante (misma transacción), gana la revocación.
     "ORDER BY recorded_at DESC, granted ASC LIMIT 1"
@@ -102,13 +107,13 @@ SQL_CONSENTIMIENTO = (
 SQL_CONTACTO_PRINCIPAL = (
     "SELECT ac.id AS contacto_id, c.display_name AS nombre, "
     "ac.phone_e164 AS telefono "
-    f"FROM {ESQUEMA}.callbot_alert_contact ac "
-    f"JOIN {ESQUEMA}.callbot_contact c "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_alert_contact ac "
+    f"JOIN {ESQUEMA_CALLBOT}.callbot_contact c "
     "ON c.account_id = ac.account_id AND c.person_id = ac.person_id "
     "WHERE ac.person_id = :person_id AND ac.priority = 1 AND ac.receives_alerts"
 )
 SQL_RESERVAR_LLAMADA = (
-    f"INSERT INTO {ESQUEMA}.callbot_call (id, purpose, person_id, alert_id, "
+    f"INSERT INTO {ESQUEMA_CALLBOT}.callbot_call (id, purpose, person_id, alert_id, "
     "alert_contact_id, alert_rule_id, alert_severity, phone_e164, phone_kind, "
     "script_version) VALUES (:call_id, 'alert_notice', :person_id, :alert_id, "
     ":contact_id, :rule_id, :severity, :phone, 'contact', :script_version) "
@@ -118,11 +123,11 @@ SQL_RESERVAR_LLAMADA = (
     "WHERE purpose = 'alert_notice' DO NOTHING"
 )
 SQL_REGISTRAR_CONTACTO = (
-    f"UPDATE {ESQUEMA}.callbot_call SET connect_contact_id = :contact_id "
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call SET connect_contact_id = :contact_id "
     "WHERE id = :call_id"
 )
 SQL_REGISTRAR_FALLO = (
-    f"UPDATE {ESQUEMA}.callbot_call SET outcome = 'failed', "
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call SET outcome = 'failed', "
     "error_code = :codigo, ended_at = now() WHERE id = :call_id"
 )
 

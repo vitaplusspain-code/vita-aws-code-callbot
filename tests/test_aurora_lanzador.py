@@ -102,7 +102,7 @@ def test_la_reserva_solo_inserta_con_parametros_y_telefono_del_perfil() -> None:
 
     assert "CAST(:call_id AS uuid)" in sql
     assert "cp.person_id = :person_id AND cp.mobile_e164 = :phone" in sql
-    assert sql.startswith("INSERT INTO public.callbot_call")
+    assert sql.startswith("INSERT INTO callbot.callbot_call")
 
 
 def test_candidatos_convierte_las_filas() -> None:

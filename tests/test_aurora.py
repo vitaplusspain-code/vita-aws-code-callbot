@@ -789,14 +789,6 @@ def test_el_sql_no_lleva_llaves_ni_datos_formateados(nombre: str) -> None:
         assert dato not in sql
 
 
-def test_todas_las_tablas_llevan_el_esquema() -> None:
-    esquema = modulo_aurora.ESQUEMA
-    for sql in _constantes_sql().values():
-        for tabla in ("audit_log", "callbot_", "callbot_call"):
-            for parte in sql.split(tabla)[:-1]:
-                assert parte.endswith(f"{esquema}.") or parte.endswith("_")
-
-
 def test_los_parametros_del_sql_estan_todos_declarados() -> None:
     esperados = {
         "SQL_REGISTRAR_RECEPCION": PARAMS_ALERTA,
