@@ -12,7 +12,7 @@ from datetime import time
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
 from adapters.aurora import (
-    ESQUEMA,
+    ESQUEMA_CALLBOT,
     SQL_REGISTRAR_CONTACTO,
     SQL_REGISTRAR_FALLO,
     ClienteDataApi,
@@ -48,21 +48,22 @@ _NINGUNA_FILA = 0
 _MENSAJE_RESPUESTA = "Respuesta inesperada de la base de datos."
 _DIA_MINIMO, _DIA_MAXIMO = 1, 7
 
-# Índice único parcial (persona, día de Madrid) del check-in: ver `0012_callbot_v1`.
+# Índice único parcial (persona, día de Madrid) del check-in: ver
+# `0013_callbot_esquema`.
 INDICE_CHECKIN_DIA = "callbot_call_checkin_dia_uq"
 
 # Último consentimiento `calls` concedido (con dos filas en el mismo instante,
 # gana la revocación, como en `SQL_CONSENTIMIENTO`).
 _CONSENTIMIENTO_VIGENTE = (
     "(SELECT k.granted "
-    f"FROM {ESQUEMA}.callbot_consent k "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_consent k "
     f"WHERE k.person_id = cp.person_id AND k.scope = '{PERMISO_LLAMADAS}' "
     "ORDER BY k.recorded_at DESC, k.granted ASC LIMIT 1) IS TRUE"
 )
 # Ya hay un check-in hoy (en cualquier estado: en curso, hecho o fallido).
 _SIN_CHECKIN_HOY = (
     "NOT EXISTS (SELECT 1 "
-    f"FROM {ESQUEMA}.callbot_call c "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call c "
     "WHERE c.person_id = cp.person_id AND c.purpose = 'checkin' "
     f"AND CAST(c.requested_at AT TIME ZONE '{ZONA_HORARIA}' AS date) = "
     f"CAST(now() AT TIME ZONE '{ZONA_HORARIA}' AS date))"
@@ -76,7 +77,7 @@ SQL_EN_FRANJA = (
 # Tope de check-ins reservados hoy (cualquier estado): freno al coste.
 SQL_BAJO_TOPE = (
     "((SELECT count(*) "
-    f"FROM {ESQUEMA}.callbot_call t "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call t "
     "WHERE t.purpose = 'checkin' "
     f"AND CAST(t.requested_at AT TIME ZONE '{ZONA_HORARIA}' AS date) = "
     f"CAST(now() AT TIME ZONE '{ZONA_HORARIA}' AS date)) < {TOPE_DIARIO_CHECKIN})"
@@ -86,7 +87,7 @@ SQL_CANDIDATOS = (
     "SELECT cp.person_id AS person_id, cp.mobile_e164 AS telefono, "
     "to_char(cp.call_time, 'HH24:MI') AS hora, "
     "array_to_string(cp.call_days, ',') AS dias "
-    f"FROM {ESQUEMA}.callbot_profile cp "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_profile cp "
     f"WHERE cp.call_time IS NOT NULL AND {_PERFIL_LLAMABLE} "
     "ORDER BY cp.call_time, cp.person_id"
 )
@@ -95,11 +96,11 @@ SQL_CANDIDATOS = (
 # Dos reservas simultáneas las frena el índice único (`INDICE_CHECKIN_DIA`).
 # El teléfono de la lectura debe seguir siendo el del perfil.
 SQL_RESERVAR_CHECKIN = (
-    f"INSERT INTO {ESQUEMA}.callbot_call (id, purpose, person_id, phone_e164, "
+    f"INSERT INTO {ESQUEMA_CALLBOT}.callbot_call (id, purpose, person_id, phone_e164, "
     "phone_kind, script_version) "
     "SELECT CAST(:call_id AS uuid), 'checkin', cp.person_id, cp.mobile_e164, "
     "'mobile', :script_version "
-    f"FROM {ESQUEMA}.callbot_profile cp "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_profile cp "
     "WHERE cp.person_id = :person_id AND cp.mobile_e164 = :phone "
     f"AND {SQL_EN_FRANJA} AND {SQL_BAJO_TOPE} AND {_PERFIL_LLAMABLE}"
 )

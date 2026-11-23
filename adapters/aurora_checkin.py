@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from adapters.aurora import (
-    ESQUEMA,
+    ESQUEMA_CALLBOT,
     ClienteDataApi,
     param_texto,
     param_texto_o_nulo,
@@ -56,50 +56,52 @@ _ACTIVA_C = _ACTIVA_PLANTILLA.format(a="c.")
 
 SQL_DATOS = (
     "SELECT p.given_name AS nombre, cp.address_form AS trato "
-    f"FROM {ESQUEMA}.callbot_call c "
-    f"JOIN {ESQUEMA}.callbot_person p ON p.id = c.person_id "
-    f"JOIN {ESQUEMA}.callbot_profile cp ON cp.person_id = p.id "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call c "
+    f"JOIN {ESQUEMA_CALLBOT}.callbot_person p ON p.id = c.person_id "
+    f"JOIN {ESQUEMA_CALLBOT}.callbot_profile cp ON cp.person_id = p.id "
     f"WHERE c.id = :call_id AND {_ACTIVA_C}"
 )
 # Crea la ficha o, si ya existe, toca `updated_at`: 1 fila = llamada activa.
 SQL_FICHA = (
-    f"INSERT INTO {ESQUEMA}.callbot_checkin (call_id, person_id) "
+    f"INSERT INTO {ESQUEMA_CALLBOT}.callbot_checkin (call_id, person_id) "
     "SELECT c.id, c.person_id "
-    f"FROM {ESQUEMA}.callbot_call c "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call c "
     f"WHERE c.id = :call_id AND {_ACTIVA_C} "
     "ON CONFLICT (call_id) DO UPDATE SET updated_at = now()"
 )
 # Una observación por indicador y llamada: reintentar el turno no duplica.
 SQL_OBSERVACION = (
-    f"INSERT INTO {ESQUEMA}.callbot_observation (person_id, indicator_code, "
+    f"INSERT INTO {ESQUEMA_CALLBOT}.callbot_observation (person_id, indicator_code, "
     "observed_at, value_code, value_text, verbatim, source, question_version, "
     "call_id) "
     "SELECT c.person_id, :indicator_code, now(), CAST(:value_code AS text), "
     "CAST(:value_text AS text), :verbatim, 'self_reported', :question_version, "
     "c.id "
-    f"FROM {ESQUEMA}.callbot_call c "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call c "
     f"WHERE c.id = :call_id AND {_ACTIVA_C} "
     "AND NOT EXISTS (SELECT 1 "
-    f"FROM {ESQUEMA}.callbot_observation o "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_observation o "
     "WHERE o.call_id = c.id AND o.indicator_code = :indicator_code)"
 )
 # Una señal por tipo y llamada.
 SQL_RIESGO = (
-    f"INSERT INTO {ESQUEMA}.callbot_risk_signal (call_id, person_id, kind, "
+    f"INSERT INTO {ESQUEMA_CALLBOT}.callbot_risk_signal (call_id, person_id, kind, "
     "verbatim, action_taken) "
     "SELECT c.id, c.person_id, :kind, :verbatim, :action_taken "
-    f"FROM {ESQUEMA}.callbot_call c "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call c "
     f"WHERE c.id = :call_id AND {_ACTIVA_C} "
     "AND NOT EXISTS (SELECT 1 "
-    f"FROM {ESQUEMA}.callbot_risk_signal r "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_risk_signal r "
     "WHERE r.call_id = c.id AND r.kind = :kind)"
 )
 SQL_CONTESTADA = (
-    f"UPDATE {ESQUEMA}.callbot_call SET answered_at = COALESCE(answered_at, now()) "
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET answered_at = COALESCE(answered_at, now()) "
     f"WHERE id = :call_id AND {_ACTIVA}"
 )
 SQL_CERRAR = (
-    f"UPDATE {ESQUEMA}.callbot_call SET answered_at = COALESCE(answered_at, now()), "
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET answered_at = COALESCE(answered_at, now()), "
     f"ended_at = now(), outcome = 'answered' WHERE id = :call_id AND {_ACTIVA}"
 )
 
