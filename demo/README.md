@@ -1,0 +1,67 @@
+# Frontal de demo del callbot
+
+Pantalla de Streamlit para lanzar los dos hitos contra el AWS real de `vita-dev`:
+
+- **Hito 1, Aviso urgente al familiar:** crea una alerta nueva (SOS o caída) en `callbot.callbot_open_alert` y llama a `POST {CALLBOT_API_URL}/avisos` con la clave de API. El API siempre responde 202, así que lo que de verdad pasó se ve en el estado (`callbot_call`).
+- **Hito 2, Llamada de compañía:** pone la hora de llamada de la persona elegida en «ahora» (Madrid), borra su check-in de hoy e invoca la Lambda del lanzador. Después enseña lo que se va guardando (observaciones, señales de riesgo y resumen).
+
+Todos los datos son inventados salvo los 3 móviles de quienes hacen la demo. En pantalla nunca sale un número de teléfono; sí salen las frases literales que dice quien contesta, porque son lo vistoso del hito 2.
+
+## Qué hace con las demás personas de la demo (hito 2)
+
+El lanzador es **global**: llama a cualquier persona de la base de dev que tenga su `call_time` en la ventana (desde su hora hasta 30 min después, franja de 09:00 a 20:45); lo único que lo limita es la lista blanca de móviles. Para que solo suene el móvil elegido entre las personas de la demo:
+
+- la elegida pasa a `call_time` = hora de la base en Madrid, un minuto antes (con mínimo 09:00), y `call_days = NULL` (todos los días); al terminar el lanzador, aunque falle, se devuelve a `03:00`;
+- las otras dos personas de la demo pasan a `call_time = 03:00`, fuera de la franja, así que no se las llama;
+- `datos-demo.sql` ya arranca a las tres en las 03:00.
+
+Fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra. El botón «Llamar» se bloquea 60 s tras cada pulsación (los dos hitos).
+
+## Preparación (una vez)
+
+Los comandos son de PowerShell, desde `vita-aws-code-callbot/demo/` salvo los de la carga de datos.
+
+1. **Entorno.** Copia `.env.example` a `.env.local` y rellénalo. `CALLBOT_API_URL` es la URL base del stage (la salida `AvisosUrl` sin el `/avisos` final, por ejemplo `https://xxxx.execute-api.eu-west-1.amazonaws.com/v1`). `AWS_REGION=eu-west-1`, `AWS_PROFILE=vita-dev-callbot`, `LANZADOR_FUNCION=vita-dev-callbot-lanzar-checkin`. Si falta alguna variable, la pantalla lo dice al arrancar. `.env.local` está ignorado por git.
+2. **Migración previa y código desplegado.** Hace falta la `0014_alerta_detalle.sql` (columna `callbot_open_alert.detail`) aplicada y el código de `develop` desplegado: el bloque E (frase por tipo de alerta) ya está integrado en `develop` (merge `085c3f7` en código y `849603c` en infra).
+3. **Datos.** Copia `datos-demo.sql` a `datos-demo.local.sql` (también ignorado por git) y, con «Reemplazar todo» en el editor, sustituye `<MOVIL_FRANCISCO>`, `<MOVIL_TOMAS>` y `<MOVIL_JAIME>` por los móviles (formato `+34...`). Comprueba que no quedan huecos con `--dry-run` y cárgalo. Desde `vita-aws-infra-callbot/`, en una línea (como en `DESPLIEGUE.md`):
+
+   ```powershell
+   ..\vita-aws-code-callbot\.venv\Scripts\python.exe scripts\aplicar_sql.py --resource-arn <ARN_CLUSTER> --secret-arn <ARN_SECRETO> --database <BASE> --fichero ..\vita-aws-code-callbot\demo\datos-demo.local.sql --profile vita-dev-callbot --region eu-west-1
+   ```
+
+   Es reaplicable (`ON CONFLICT DO NOTHING`), pero si cambias un móvil después de cargarlo no se actualiza: borra antes esas filas.
+
+> **Antes de probar:** los 3 móviles tienen que estar en `ListaBlanca` del despliegue y sus dueños (Tomás y Jaime) tienen que haber dado el OK a recibir llamadas. Sin lista blanca el lanzador no llama (la pantalla lo avisa) y el aviso se descarta.
+
+## Cada vez que se usa
+
+```powershell
+aws sso login --profile vita-dev-callbot
+docker compose up --build
+```
+
+Abre http://localhost:8501 (el puerto solo escucha en tu ordenador). Las versiones de Streamlit y boto3 están fijadas en `requirements.txt`.
+
+## SSO dentro de Docker: ¿basta con montar `~/.aws` en solo lectura?
+
+El compose monta `${USERPROFILE}/.aws` en `/home/demo/.aws:ro`. Debería bastar: botocore lee la configuración del perfil y el token de `~/.aws/sso/cache` y pide las credenciales a SSO en memoria, sin escribir nada. Dos límites, **sin comprobar**:
+
+- Si el perfil usa `sso_session` (formato nuevo) y el token de acceso está a punto de caducar, botocore intenta renovarlo con el refresh token y **escribir** la caché; en solo lectura eso falla. Solución: repetir `aws sso login` en el host. Si te da guerra, quita `:ro`.
+- Cuando la sesión caduca, la pantalla dice «ejecuta `aws sso login` en tu ordenador»; no hace falta reiniciar el contenedor.
+
+## Permisos que se suponen (sin comprobar)
+
+El perfil `callbot-dev` necesitaría, además de lo que ya usa `aplicar_sql.py`:
+
+- Data API sobre el clúster: `rds-data:ExecuteStatement` (y `secretsmanager:GetSecretValue` del secreto, que ya usan los Lambdas y `aplicar_sql.py`);
+- `lambda:InvokeFunction` sobre `vita-dev-callbot-lanzar-checkin`, **sin comprobar** (el plan lo marca como duda). Si no lo tiene, el hito 2 hay que lanzarlo por una ruta nueva del API Gateway con la misma clave.
+
+## Cosas a tener en cuenta
+
+- Si el horario del check-in (Scheduler) está encendido, la elegida también podría recibir la llamada del propio horario; la reserva diaria impide duplicados.
+- La Data API puede tardar ~15 s si Aurora está pausada: el frontal reintenta solo.
+- El hito 2 solo se puede repetir dentro de la franja; cada pulsación borra el check-in de hoy de esa persona.
+
+## Tests
+
+Desde `vita-aws-code-callbot/` (o el worktree): `.venv\Scripts\python.exe -m pytest tests\demo --cov=acciones --cov=personas`. `app.py` no se prueba ni cuenta en la cobertura: es solo la capa fina de Streamlit, que no está en el entorno de tests.
