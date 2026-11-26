@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import urllib.error
@@ -17,7 +18,17 @@ from acciones import (
     EstadoLlamada,
     cargar_config,
 )
-from botocore.exceptions import EndpointConnectionError
+from botocore.exceptions import (
+    BotoCoreError,
+    CredentialRetrievalError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    PartialCredentialsError,
+    ProfileNotFound,
+    SSOTokenLoadError,
+    TokenRetrievalError,
+    UnauthorizedSSOTokenError,
+)
 from botocore.response import StreamingBody
 from botocore.stub import Stubber
 from personas import PERSONAS
@@ -635,6 +646,7 @@ def _fila(**campos: Any) -> dict[str, Any]:
         "outcome": None,
         "error_code": None,
         "requested_at": "2026-11-26 12:00:00",
+        "sin_cerrar": False,
         "answered_at": None,
         "ended_at": None,
         "acknowledged_at": None,
@@ -785,3 +797,211 @@ def test_crear_demo_usa_el_perfil_sso_y_no_reintenta_la_invocacion(
     assert sesiones == [{"profile_name": "perfil", "region_name": "eu-west-1"}]
     assert demo._lambda.meta.config.retries["total_max_attempts"] == 1
     assert demo._lambda.meta.config.read_timeout == 130
+
+
+# -- Sesión de AWS caducada (G6) --------------------------------------------
+
+MENSAJE_SESION = (
+    "La sesión de AWS ha caducado: haz `aws sso login --profile vita-dev-callbot` "
+    "y recarga la página."
+)
+FALLOS_DE_CREDENCIALES = [
+    TokenRetrievalError(provider="sso", error_msg="secreto"),
+    SSOTokenLoadError(error_msg="secreto"),
+    UnauthorizedSSOTokenError(),
+    NoCredentialsError(),
+    OSError(errno.EROFS, "Read-only file system: /home/demo/.aws/sso/cache/x.json"),
+    OSError(errno.EACCES, "Permission denied: /home/demo/.aws/sso/cache/x.json"),
+    PartialCredentialsError(provider="sso", cred_var="secreto"),
+    CredentialRetrievalError(provider="sso", error_msg="secreto"),
+]
+
+
+def test_un_oserror_cualquiera_no_se_presenta_como_sesion_caducada() -> None:
+    demo, _, _, _ = _demo()
+
+    class RdsSinDisco:
+        def execute_statement(self, **_: object) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device: /secreto")
+
+    demo._rds = RdsSinDisco()
+
+    with pytest.raises(ErrorDemo) as error:
+        demo.estado_llamada(FRANCISCO)
+
+    assert str(error.value) == "Ha fallado una llamada a AWS (código OSError)."
+
+
+def test_crear_demo_traduce_un_perfil_inexistente(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def sesion(**_: str) -> boto3.Session:
+        raise ProfileNotFound(profile="perfil")
+
+    monkeypatch.setattr(acciones.boto3, "Session", sesion)
+
+    with pytest.raises(ErrorDemo) as error:
+        acciones.crear_demo(_config())
+
+    assert "No encuentro el perfil `perfil`" in str(error.value)
+    assert "aws sso login --profile vita-dev-callbot" in str(error.value)
+
+
+def test_crear_demo_traduce_un_fallo_de_botocore_al_crear_los_clientes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class SesionRota:
+        def client(self, *_: object, **__: object) -> None:
+            raise BotoCoreError()
+
+    monkeypatch.setattr(acciones.boto3, "Session", lambda **_: SesionRota())
+
+    with pytest.raises(ErrorDemo) as error:
+        acciones.crear_demo(_config())
+
+    assert "No he podido preparar la conexión con AWS" in str(error.value)
+
+
+def test_crear_demo_con_credenciales_caducadas_da_el_mensaje_de_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class SesionSinToken:
+        def client(self, *_: object, **__: object) -> None:
+            raise TokenRetrievalError(provider="sso", error_msg="secreto")
+
+    monkeypatch.setattr(acciones.boto3, "Session", lambda **_: SesionSinToken())
+
+    with pytest.raises(ErrorDemo) as error:
+        acciones.crear_demo(_config())
+
+    assert str(error.value) == MENSAJE_SESION
+
+
+# -- Decisión de «llamada lanzada» del hito 1 --------------------------------
+
+
+def _estado(fase: str) -> EstadoLlamada:
+    return EstadoLlamada(
+        call_id="c", fase=fase, reconocida=False, duracion_s=None, codigo_error=None
+    )
+
+
+@pytest.mark.parametrize(
+    ("es_aviso", "estado", "caducado", "esperado"),
+    [
+        (True, None, True, True),
+        (True, None, False, False),
+        (True, _estado("marcando"), True, True),
+        (True, _estado("en_curso"), False, False),
+        (True, _estado("sin_cerrar"), False, True),
+        (True, _estado("terminada"), True, False),
+        (True, _estado("fallida"), True, False),
+        (False, None, True, False),
+        (False, _estado("sin_cerrar"), True, False),
+    ],
+)
+def test_llamada_lanzada_solo_en_el_hito_1_sin_resultado(
+    es_aviso: bool, estado: EstadoLlamada | None, caducado: bool, esperado: bool
+) -> None:
+    assert (
+        acciones.llamada_lanzada(es_aviso=es_aviso, estado=estado, caducado=caducado)
+        is esperado
+    )
+
+
+@pytest.mark.parametrize("fallo", FALLOS_DE_CREDENCIALES)
+def test_credenciales_caducadas_en_la_base_dan_el_mensaje_de_login(
+    fallo: Exception,
+) -> None:
+    demo, _, _, _ = _demo()
+
+    class RdsSinCredenciales:
+        def execute_statement(self, **_: object) -> None:
+            raise fallo
+
+    demo._rds = RdsSinCredenciales()
+
+    with pytest.raises(ErrorDemo) as error:
+        demo.estado_llamada(FRANCISCO)
+
+    assert str(error.value) == MENSAJE_SESION
+
+
+@pytest.mark.parametrize("fallo", FALLOS_DE_CREDENCIALES)
+def test_credenciales_caducadas_en_el_lanzador_dan_el_mensaje_de_login(
+    fallo: Exception,
+) -> None:
+    demo, rds, _, _ = _demo()
+    _encolar_preparacion(rds)
+
+    class LambdaSinCredenciales:
+        def invoke(self, **_: object) -> None:
+            raise fallo
+
+    demo._lambda = LambdaSinCredenciales()
+
+    with rds, pytest.raises(ErrorDemo) as error:
+        demo.llamar_compania(FRANCISCO)
+
+    assert str(error.value) == MENSAJE_SESION
+
+
+def test_token_caducado_de_aws_da_el_mensaje_de_login() -> None:
+    demo, rds, _, _ = _demo()
+    rds.add_client_error("execute_statement", "ExpiredTokenException")
+
+    with rds, pytest.raises(ErrorDemo) as error:
+        demo.estado_llamada(FRANCISCO)
+
+    assert str(error.value) == MENSAJE_SESION
+
+
+# -- Llamadas sin cerrar (G7) ------------------------------------------------
+
+
+def test_la_consulta_de_llamada_calcula_en_sql_si_esta_sin_cerrar() -> None:
+    for sql in (acciones._SQL_LLAMADA_ALERTA, acciones._SQL_LLAMADA_CHECKIN):
+        assert "ended_at IS NULL" in sql
+        # Una conversación en curso cuenta desde que se descolgó, no desde que
+        # se pidió: si no, una larga saldría «sin cerrar» y se podría volver a
+        # llamar a la misma persona mientras habla.
+        assert "COALESCE(answered_at, requested_at) < now()" in sql
+        assert f"interval '{acciones.MINUTOS_SIN_CERRAR} minutes'" in sql
+        assert "AS sin_cerrar" in sql
+    assert acciones.MINUTOS_SIN_CERRAR == 10
+
+
+@pytest.mark.parametrize(
+    "campos",
+    [{}, {"answered_at": "2026-11-26 12:00:05"}],
+)
+def test_una_llamada_vieja_sin_cierre_sale_como_sin_cerrar(
+    campos: dict[str, Any],
+) -> None:
+    demo, rds, _, _ = _demo()
+    _ok(rds, [_fila(sin_cerrar=True, **campos)])
+
+    with rds:
+        estado = demo.estado_llamada(FRANCISCO)
+
+    assert estado is not None
+    assert estado.fase == "sin_cerrar"
+
+
+def test_una_llamada_con_resultado_no_es_sin_cerrar_aunque_sea_vieja() -> None:
+    assert acciones._fase(_fila(outcome="no_answer", sin_cerrar=True)) == (
+        "sin_respuesta"
+    )
+    assert acciones._fase(_fila(outcome="failed", sin_cerrar=True)) == "fallida"
+    assert acciones._fase(_fila(outcome="answered", sin_cerrar=True)) == "terminada"
+
+
+def test_compania_no_se_bloquea_por_una_llamada_vieja_sin_cerrar() -> None:
+    demo, rds, lambda_, _ = _demo()
+    _ok(rds, [_fila(sin_cerrar=True)])
+    for _ in range(1 + 1 + 4 + 1):
+        _ok(rds)
+    _lambda_responde(lambda_, {"estado": "ok", "llamadas": 1})
+
+    with rds, lambda_:
+        assert demo.llamar_compania(FRANCISCO).lanzada

@@ -15,7 +15,9 @@ El lanzador es **global**: llama a cualquier persona de la base de dev que tenga
 - las otras dos personas de la demo pasan a `call_time = 03:00`, fuera de la franja, así que no se las llama;
 - `datos-demo.sql` ya arranca a las tres en las 03:00.
 
-Fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra. El botón «Llamar» se bloquea 60 s tras cada pulsación (los dos hitos).
+Fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra; una llamada sin cerrar desde hace más de 10 minutos (el flujo de Connect falló antes de llegar a la Lambda) sale como «Sin resultado registrado» y no bloquea.
+
+En el hito 1 el flujo de aviso no guarda el resultado de la llamada: la pantalla sondea ~60 s y acaba en «Llamada lanzada», sin saber si el familiar contestó o reconoció el aviso. El botón «Llamar» se bloquea 60 s tras cada pulsación (los dos hitos).
 
 ## Preparación (una vez)
 
@@ -42,12 +44,13 @@ docker compose up --build
 
 Abre http://localhost:8501 (el puerto solo escucha en tu ordenador). Las versiones de Streamlit y boto3 están fijadas en `requirements.txt`.
 
-## SSO dentro de Docker: ¿basta con montar `~/.aws` en solo lectura?
+## SSO dentro de Docker
 
-El compose monta `${USERPROFILE}/.aws` en `/home/demo/.aws:ro`. Debería bastar: botocore lee la configuración del perfil y el token de `~/.aws/sso/cache` y pide las credenciales a SSO en memoria, sin escribir nada. Dos límites, **sin comprobar**:
+**Paso previo, siempre antes de levantar el frontal:** `aws sso login --profile vita-dev-callbot`.
 
-- Si el perfil usa `sso_session` (formato nuevo) y el token de acceso está a punto de caducar, botocore intenta renovarlo con el refresh token y **escribir** la caché; en solo lectura eso falla. Solución: repetir `aws sso login` en el host. Si te da guerra, quita `:ro`.
-- Cuando la sesión caduca, la pantalla dice «ejecuta `aws sso login` en tu ordenador»; no hace falta reiniciar el contenedor.
+El compose monta solo `${USERPROFILE}/.aws/config` en solo lectura (`:ro`), nunca `credentials` ni el resto de `.aws`, y `.aws/sso/cache` **con escritura**: al renovar el token (cada ~1 h) botocore guarda el nuevo ahí, y en solo lectura fallaría con «Read-only file system».
+
+Cuando la sesión caduca, la pantalla dice «La sesión de AWS ha caducado: haz `aws sso login --profile vita-dev-callbot` y recarga la página»; no hace falta reiniciar el contenedor.
 
 ## Permisos que se suponen (sin comprobar)
 
