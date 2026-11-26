@@ -11,12 +11,16 @@ from acciones import (
     EstadoLlamada,
     cargar_config,
     crear_demo,
+    llamada_lanzada,
 )
 from personas import PERSONAS, Persona, persona_por_etiqueta
 
 REFRESCO_S = 3
 ENFRIAMIENTO_S = 60
 SONDEO_MAXIMO_S = 600
+# Hito 1: el flujo de aviso de Connect no guarda el resultado, así que pasado
+# este tiempo se deja de sondear y se da la llamada por lanzada.
+SONDEO_AVISO_S = 60
 HITO_AVISO = "Hito 1 · Aviso urgente al familiar"
 HITO_COMPANIA = "Hito 2 · Llamada de compañía"
 EXPLICACION = {
@@ -32,8 +36,14 @@ FASES = {
     "terminada": ("Llamada terminada", "complete"),
     "sin_respuesta": ("Nadie ha contestado", "error"),
     "fallida": ("La llamada ha fallado", "error"),
+    "sin_cerrar": ("Sin resultado registrado", "error"),
 }
-FASES_FINALES = ("terminada", "sin_respuesta", "fallida")
+FASES_FINALES = ("terminada", "sin_respuesta", "fallida", "sin_cerrar")
+LLAMADA_LANZADA = ("Llamada lanzada", "complete")
+AVISO_SIN_RESULTADO = (
+    "En esta versión el resultado de la llamada de aviso no se registra: "
+    "el teléfono del familiar ha sonado, pero aquí no se ve si contestó."
+)
 
 
 @st.cache_resource
@@ -78,15 +88,24 @@ def _valor(fila: dict[str, Any]) -> object:
     return ""
 
 
-def _metricas(estado: EstadoLlamada, hito: str, observaciones: int) -> None:
-    columnas = st.columns(3)
-    columnas[0].metric("Estado", FASES[estado.fase][0])
+def _metricas(
+    estado: EstadoLlamada, hito: str, observaciones: int, etiqueta_fase: str
+) -> None:
+    """Estado y duración; «Datos guardados» solo en el hito 2 (el 1 no registra)."""
+    columnas = st.columns(2 if hito == HITO_AVISO else 3)
+    columnas[0].metric("Estado", etiqueta_fase)
     duracion = f"{estado.duracion_s} s" if estado.duracion_s is not None else "—"
     columnas[1].metric("Duración", duracion)
-    if hito == HITO_AVISO:
-        columnas[2].metric("Reconocida", "Sí" if estado.reconocida else "No")
-    else:
+    if hito != HITO_AVISO:
         columnas[2].metric("Datos guardados", observaciones)
+
+
+def _limite_sondeo(hito: str) -> int:
+    return SONDEO_AVISO_S if hito == HITO_AVISO else SONDEO_MAXIMO_S
+
+
+def _sondeo_caducado(hito: str) -> bool:
+    return time.monotonic() - st.session_state["inicio_sondeo"] > _limite_sondeo(hito)
 
 
 def _guardado(call_id: str) -> tuple[int, bool]:
@@ -122,29 +141,41 @@ def _pintar_estado() -> bool:
         estado = _demo().estado_llamada(
             persona, alert_id=st.session_state.get("alert_id")
         )
-        if estado is None:
+        # Hito 1: sin resultado registrado, pasado el plazo se da por lanzada.
+        lanzada = llamada_lanzada(
+            es_aviso=hito == HITO_AVISO,
+            estado=estado,
+            caducado=_sondeo_caducado(hito),
+        )
+        if estado is None and not lanzada:
             st.status("Esperando a que se registre la llamada…", state="running")
             return False
-        etiqueta_fase, situacion = FASES[estado.fase]
+        if estado is None:
+            with st.status(LLAMADA_LANZADA[0], state=LLAMADA_LANZADA[1]):
+                st.caption(AVISO_SIN_RESULTADO)
+            return True
+        etiqueta_fase, situacion = LLAMADA_LANZADA if lanzada else FASES[estado.fase]
         with st.status(etiqueta_fase, state=situacion, expanded=True):
             observaciones, hay_resumen = 0, True
             if hito == HITO_COMPANIA:
                 observaciones, hay_resumen = _guardado(estado.call_id)
-            _metricas(estado, hito, observaciones)
+            _metricas(estado, hito, observaciones, etiqueta_fase)
+            if lanzada:
+                st.caption(AVISO_SIN_RESULTADO)
             if estado.codigo_error:
                 st.error(f"Código de error: {estado.codigo_error}")
     except ErrorDemo as error:
         st.error(str(error))
         return False
-    return estado.fase in FASES_FINALES and hay_resumen
+    return lanzada or (estado.fase in FASES_FINALES and hay_resumen)
 
 
 def _sondeo(*, vivo: bool) -> None:
-    """Pinta el estado; al terminar (o pasados 10 min) deja de refrescar."""
+    """Pinta el estado; al terminar (o al caducar el plazo del hito) para."""
     if not st.session_state.get("seguimiento"):
         return
     final = _pintar_estado()
-    caducado = time.monotonic() - st.session_state["inicio_sondeo"] > SONDEO_MAXIMO_S
+    caducado = _sondeo_caducado(st.session_state["seguimiento"][1])
     if vivo and (final or caducado):
         st.session_state["terminado"] = True
         st.rerun()

@@ -11,6 +11,7 @@ deja a las demás personas de la demo en reposo, borra el check-in de hoy e
 invoca el lanzador.
 """
 
+import errno
 import json
 import re
 import time
@@ -26,7 +27,14 @@ from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.config import Config as ConfigBoto
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    CredentialRetrievalError,
+    NoCredentialsError,
+    PartialCredentialsError,
+    ProfileNotFound,
+)
 from personas import PERSONAS, Persona
 
 __all__ = [
@@ -39,6 +47,7 @@ __all__ = [
     "ResultadoCompania",
     "cargar_config",
     "crear_demo",
+    "llamada_lanzada",
 ]
 
 VARIABLES_OBLIGATORIAS = (
@@ -63,6 +72,15 @@ HORA_MAXIMA = hora_del_dia(20, 45)
 HORA_REPOSO = "03:00"
 TIMEOUT_HTTP = 10.0
 ESPERAS_BASE_DESPIERTA = (5.0, 10.0, 15.0)
+MENSAJE_SESION_CADUCADA = (
+    "La sesión de AWS ha caducado: haz `aws sso login --profile vita-dev-callbot` "
+    "y recarga la página."
+)
+# Fallos de botocore al llamar a AWS (incluye los de credenciales/SSO) y los
+# del sistema de ficheros al guardar el token de SSO.
+_ERRORES_AWS = (ClientError, BotoCoreError, OSError)
+_ERRNO_SESION = (errno.EROFS, errno.EACCES)
+FASES_SIN_RESULTADO = ("marcando", "en_curso", "sin_cerrar")
 _HTTPS = re.compile(r"^https://[^\s/]+")
 
 _SQL_ALERTA = (
@@ -101,8 +119,17 @@ _SQL_BORRAR_CHECKIN = (
     "DELETE FROM callbot.callbot_call WHERE purpose = 'checkin' "
     f"AND {_HOY_MADRID} AND person_id = CAST(:person_id AS uuid)",
 )
+# Una llamada sin `ended_at` pasado este tiempo se da por «sin cerrar»: el flujo
+# de Connect pudo fallar antes de llegar a la Lambda y nadie la cerrará. Si se
+# descolgó, cuenta desde `answered_at`, para no dar por cerrada una conversación
+# que sigue en curso. La antigüedad se calcula en la base (`now()`, `answered_at`
+# y `requested_at` son `timestamptz`), así que no depende de zonas horarias ni
+# del reloj del portátil.
+MINUTOS_SIN_CERRAR = 10
 _COLUMNAS_LLAMADA = (
-    "SELECT id, outcome, error_code, answered_at, ended_at, acknowledged_at "
+    "SELECT id, outcome, error_code, answered_at, ended_at, acknowledged_at, "
+    "(ended_at IS NULL AND COALESCE(answered_at, requested_at) < now() - "
+    f"interval '{MINUTOS_SIN_CERRAR} minutes') AS sin_cerrar "
     "FROM callbot.callbot_call WHERE "
 )
 _SQL_LLAMADA_ALERTA = (
@@ -200,7 +227,8 @@ class EstadoLlamada:
     """Última llamada de una persona o alerta, lista para enseñar."""
 
     call_id: str
-    fase: str  # marcando | en_curso | terminada | sin_respuesta | fallida
+    # marcando | en_curso | terminada | sin_respuesta | fallida | sin_cerrar
+    fase: str
     reconocida: bool
     duracion_s: int | None
     codigo_error: str | None
@@ -215,6 +243,8 @@ def _fase(fila: Mapping[str, Any]) -> str:
         return "sin_respuesta"
     if resultado == "answered" or fila.get("ended_at"):
         return "terminada"
+    if fila.get("sin_cerrar") is True:
+        return "sin_cerrar"
     return "en_curso" if fila.get("answered_at") else "marcando"
 
 
@@ -240,20 +270,28 @@ def _param(nombre: str, valor: str, *, uuid: bool = False) -> dict[str, Any]:
     return parametro
 
 
-def _codigo(error: ClientError | BotoCoreError) -> str:
+def _codigo(error: ClientError | BotoCoreError | OSError) -> str:
     if isinstance(error, ClientError):
         return str(error.response.get("Error", {}).get("Code", "ClientError"))
     return type(error).__name__
 
 
-def _traducir_error(error: ClientError | BotoCoreError) -> ErrorDemo:
-    """Mensaje seguro: solo el código del error, sin ARN ni texto de AWS."""
+def _traducir_error(error: ClientError | BotoCoreError | OSError) -> ErrorDemo:
+    """Mensaje seguro: solo el código del error, sin ARN ni texto de AWS.
+
+    Un `OSError` de solo lectura o sin permisos (`EROFS`, `EACCES`) viene de
+    botocore al guardar el token de SSO, así que se trata como sesión caducada.
+    """
     codigo = _codigo(error)
-    if "Token" in codigo or "SSO" in codigo or codigo == "UnrecognizedClientException":
-        return ErrorDemo(
-            "La sesión de AWS ha caducado: ejecuta `aws sso login` en tu "
-            "ordenador y vuelve a probar."
-        )
+    if (
+        isinstance(error, NoCredentialsError | PartialCredentialsError)
+        or isinstance(error, CredentialRetrievalError)
+        or (isinstance(error, OSError) and error.errno in _ERRNO_SESION)
+        or "Token" in codigo
+        or "SSO" in codigo
+        or codigo == "UnrecognizedClientException"
+    ):
+        return ErrorDemo(MENSAJE_SESION_CADUCADA)
     if codigo == "AccessDeniedException":
         return ErrorDemo("AWS ha denegado el permiso necesario (AccessDenied).")
     return ErrorDemo(f"Ha fallado una llamada a AWS (código {codigo}).")
@@ -323,7 +361,7 @@ class Demo:
                     formatRecordsAs="JSON",
                 )
                 break
-            except (ClientError, BotoCoreError) as error:
+            except _ERRORES_AWS as error:
                 espera = next(esperas, None)
                 if _codigo(error) != "DatabaseResumingException" or espera is None:
                     raise _traducir_error(error) from None
@@ -440,7 +478,7 @@ class Demo:
                 Payload=json.dumps({"origen": "demo-frontal"}).encode(),
             )
             cuerpo = respuesta["Payload"].read()
-        except (ClientError, BotoCoreError) as error:
+        except _ERRORES_AWS as error:
             raise _traducir_error(error) from None
         if respuesta.get("FunctionError"):
             raise ErrorDemo("El lanzador ha fallado: mira sus logs en CloudWatch.")
@@ -489,12 +527,44 @@ class Demo:
         return filas[0].get("summary") if filas else None
 
 
+def llamada_lanzada(
+    *, es_aviso: bool, estado: EstadoLlamada | None, caducado: bool
+) -> bool:
+    """Hito 1: sin resultado registrado, pasado el plazo se da por lanzada.
+
+    El flujo de aviso no guarda el resultado; si ni siquiera hay fila en la
+    base (`estado is None`), el plazo caducado basta para darla por lanzada.
+    """
+    if not es_aviso:
+        return False
+    if estado is None:
+        return caducado
+    return estado.fase in FASES_SIN_RESULTADO and (
+        estado.fase == "sin_cerrar" or caducado
+    )
+
+
 def crear_demo(config: Config) -> Demo:
     """Crea los clientes reales de AWS con el perfil SSO configurado."""
-    sesion = boto3.Session(profile_name=config.profile, region_name=config.region)
-    # Sin reintentos en la invocación: reintentar podría llamar dos veces.
-    lambda_ = sesion.client(
-        "lambda",
-        config=ConfigBoto(read_timeout=130, retries={"max_attempts": 0}),
-    )
-    return Demo(config, sesion.client("rds-data"), lambda_)
+    try:
+        sesion = boto3.Session(profile_name=config.profile, region_name=config.region)
+        # Sin reintentos en la invocación: reintentar podría llamar dos veces.
+        lambda_ = sesion.client(
+            "lambda",
+            config=ConfigBoto(read_timeout=130, retries={"max_attempts": 0}),
+        )
+        rds = sesion.client("rds-data")
+    except ProfileNotFound:
+        raise ErrorDemo(
+            f"No encuentro el perfil `{config.profile}`: ¿está montado `~/.aws` "
+            "en el contenedor? Haz `aws sso login --profile vita-dev-callbot` "
+            "y recarga la página."
+        ) from None
+    except BotoCoreError as error:
+        traducido = _traducir_error(error)
+        if str(traducido) == MENSAJE_SESION_CADUCADA:
+            raise traducido from None
+        raise ErrorDemo(
+            f"No he podido preparar la conexión con AWS (código {_codigo(error)})."
+        ) from None
+    return Demo(config, rds, lambda_)

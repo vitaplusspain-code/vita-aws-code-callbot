@@ -9,6 +9,8 @@ COPY requirements.txt ./
 RUN pip install -r requirements.txt \
     && useradd --create-home --uid 1000 demo
 COPY acciones.py personas.py app.py ./
+# Tema claro: Streamlit lee `.streamlit/config.toml` del directorio de trabajo.
+COPY .streamlit ./.streamlit
 
 USER demo
 EXPOSE 8501
