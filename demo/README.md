@@ -5,7 +5,7 @@ Pantalla de Streamlit para lanzar los dos hitos contra el AWS real de `vita-dev`
 - **Hito 1, Aviso urgente al familiar:** crea una alerta nueva (SOS o caída) en `callbot.callbot_open_alert` y llama a `POST {CALLBOT_API_URL}/avisos` con la clave de API. El API siempre responde 202, así que lo que de verdad pasó se ve en el estado (`callbot_call`).
 - **Hito 2, Llamada de compañía:** pone la hora de llamada de la persona elegida en «ahora» (Madrid), borra su check-in de hoy e invoca la Lambda del lanzador. Después enseña lo que se va guardando (observaciones, señales de riesgo y resumen).
 
-Todos los datos son inventados salvo los 3 móviles de quienes hacen la demo. En pantalla nunca sale un número de teléfono; sí salen las frases literales que dice quien contesta, porque son lo vistoso del hito 2.
+Las personas mayores y sus datos son inventados; los familiares (Fran, Tomás y Jaime) son quienes hacen la demo, y sus móviles son los únicos datos reales. En pantalla nunca sale un número de teléfono; sí salen las frases literales que dice quien contesta, porque son lo vistoso del hito 2.
 
 ## Qué hace con las demás personas de la demo (hito 2)
 

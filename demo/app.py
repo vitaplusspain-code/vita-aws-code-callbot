@@ -13,7 +13,7 @@ from acciones import (
     crear_demo,
     llamada_lanzada,
 )
-from personas import PERSONAS, Persona, persona_por_etiqueta
+from personas import PERSONAS, Persona, fichas_de, persona_por_etiqueta
 
 REFRESCO_S = 3
 ENFRIAMIENTO_S = 60
@@ -198,6 +198,20 @@ def _vigilar_enfriamiento() -> None:
         st.rerun()
 
 
+def _pintar_fichas(persona: Persona) -> None:
+    """Dos fichas lado a lado: la persona mayor y su familiar."""
+    for columna, ficha in zip(st.columns(2), fichas_de(persona), strict=True):
+        with columna, st.container(border=True):
+            # Nombre encima del icono. Todo sale de `fichas_de` (textos fijos).
+            st.markdown(
+                "<div style='text-align:center'>"
+                f"<div style='font-size:1.4rem;font-weight:700'>{ficha.nombre}</div>"
+                f"<div style='font-size:4rem'>{ficha.icono}</div></div>",
+                unsafe_allow_html=True,
+            )
+            st.caption(ficha.papel)
+
+
 def main() -> None:
     """Pantalla única de la demo."""
     st.set_page_config(page_title="Callbot VitaPlus · Demo", page_icon="📞")
@@ -211,8 +225,9 @@ def main() -> None:
     izquierda, derecha = st.columns(2)
     etiqueta = izquierda.selectbox("¿A quién llamamos?", [p.etiqueta for p in PERSONAS])
     hito = derecha.selectbox("Hito", list(EXPLICACION))
-    st.caption(EXPLICACION[hito])
     persona = persona_por_etiqueta(etiqueta)
+    _pintar_fichas(persona)
+    st.caption(EXPLICACION[hito])
     tipo = "sos"
     if hito == HITO_AVISO:
         eleccion = st.radio("¿Qué ha pasado?", list(TIPOS), horizontal=True)

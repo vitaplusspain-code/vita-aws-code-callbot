@@ -3,13 +3,13 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from personas import PERSONAS, persona_por_etiqueta
+from personas import PERSONAS, fichas_de, persona_por_etiqueta
 
 SQL_DEMO = Path(__file__).resolve().parents[2] / "demo" / "datos-demo.sql"
 
 
 def test_las_etiquetas_son_las_tres_del_desplegable() -> None:
-    assert [p.etiqueta for p in PERSONAS] == ["Francisco", "Tomás", "Jaime"]
+    assert [p.etiqueta for p in PERSONAS] == ["Fran", "Tomás", "Jaime"]
 
 
 def test_los_uuid_son_validos_y_no_se_repiten() -> None:
@@ -45,3 +45,43 @@ def test_persona_por_etiqueta_devuelve_la_persona() -> None:
 def test_persona_por_etiqueta_desconocida_falla() -> None:
     with pytest.raises(KeyError):
         persona_por_etiqueta("Nadie")
+
+
+def test_los_familiares_son_los_de_la_demo() -> None:
+    assert [p.nombre_familiar for p in PERSONAS] == ["Fran", "Tomás", "Jaime"]
+    assert [p.nombre_mayor for p in PERSONAS] == ["Carmen", "Antonio", "Remedios"]
+
+
+def test_los_iconos_distinguen_abuela_y_abuelo() -> None:
+    assert [p.icono_mayor for p in PERSONAS] == ["👵", "👴", "👵"]
+
+
+def test_las_fichas_son_la_del_mayor_y_la_del_familiar() -> None:
+    mayor, familiar = fichas_de(persona_por_etiqueta("Tomás"))
+
+    assert (mayor.icono, mayor.nombre) == ("👴", "Antonio")
+    assert mayor.papel == "Persona mayor · recibe la llamada de compañía (hito 2)"
+    assert (familiar.icono, familiar.nombre) == ("🧑", "Tomás")
+    assert familiar.papel == "Familiar · recibe el aviso urgente (hito 1)"
+
+
+def test_los_sql_de_nombres_no_llevan_parentesis_ni_telefonos() -> None:
+    demo = SQL_DEMO.read_text(encoding="utf-8")
+    nombres = SQL_DEMO.with_name("nombres-familiares-demo.sql").read_text(
+        encoding="utf-8"
+    )
+    sentencias = [
+        linea for linea in nombres.splitlines() if linea and not linea.startswith("--")
+    ]
+
+    assert "(hija)" not in demo and "(hijo)" not in demo and "(nieta)" not in demo
+    assert len(sentencias) == 3
+    for sentencia in sentencias:
+        assert sentencia.startswith("UPDATE callbot.callbot_contact SET display_name")
+        assert (
+            "WHERE account_id = CAST('d3e00000-0000-4000-8000-0000000000" in sentencia
+        )
+        assert "AND person_id = CAST(" in sentencia
+    codigo = " ".join(sentencias)
+    assert "<MOVIL" not in codigo and "+34" not in codigo
+    assert "phone" not in codigo and "mobile" not in codigo
