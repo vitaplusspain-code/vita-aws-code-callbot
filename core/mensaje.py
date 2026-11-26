@@ -16,7 +16,7 @@ __all__ = [
     "construir_ssml",
 ]
 
-VELOCIDAD_VOZ = "90%"
+VELOCIDAD_VOZ = "100%"
 
 
 @dataclass(frozen=True)
