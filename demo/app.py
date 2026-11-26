@@ -39,10 +39,11 @@ FASES = {
     "sin_cerrar": ("Sin resultado registrado", "error"),
 }
 FASES_FINALES = ("terminada", "sin_respuesta", "fallida", "sin_cerrar")
-LLAMADA_LANZADA = ("Llamada lanzada", "complete")
+LLAMADA_LANZADA = ("Llamada realizada", "complete")
+# No se dice «con éxito»: el flujo de aviso aún no guarda si contestó o pulsó 1.
 AVISO_SIN_RESULTADO = (
-    "En esta versión el resultado de la llamada de aviso no se registra: "
-    "el teléfono del familiar ha sonado, pero aquí no se ve si contestó."
+    "El teléfono del familiar ha sonado. Si contestó y pulsó 1 se verá aquí "
+    "en una próxima versión."
 )
 
 
@@ -91,13 +92,15 @@ def _valor(fila: dict[str, Any]) -> object:
 def _metricas(
     estado: EstadoLlamada, hito: str, observaciones: int, etiqueta_fase: str
 ) -> None:
-    """Estado y duración; «Datos guardados» solo en el hito 2 (el 1 no registra)."""
-    columnas = st.columns(2 if hito == HITO_AVISO else 3)
+    """Estado; duración y «Datos guardados» solo en el hito 2 (el 1 no registra)."""
+    if hito == HITO_AVISO:
+        st.metric("Estado", etiqueta_fase)
+        return
+    columnas = st.columns(3)
     columnas[0].metric("Estado", etiqueta_fase)
     duracion = f"{estado.duracion_s} s" if estado.duracion_s is not None else "—"
     columnas[1].metric("Duración", duracion)
-    if hito != HITO_AVISO:
-        columnas[2].metric("Datos guardados", observaciones)
+    columnas[2].metric("Datos guardados", observaciones)
 
 
 def _limite_sondeo(hito: str) -> int:
