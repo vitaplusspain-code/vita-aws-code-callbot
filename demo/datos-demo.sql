@@ -1,6 +1,6 @@
 -- datos-demo.sql
 -- Datos INVENTADOS para el frontal de demo (demo/app.py) en el esquema callbot.
--- Tres personas mayores y tres familiares ficticios; lo unico real son 3 moviles.
+-- Tres personas mayores inventadas; los familiares son las 3 personas reales de la demo.
 -- Se carga despues de 0013_callbot_esquema.sql y de la migracion que anade
 -- callbot_open_alert.detail, con scripts/aplicar_sql.py (ver demo/README.md).
 --
@@ -8,14 +8,14 @@
 -- datos-demo.local.sql (ignorada por git) y sustituye con "Reemplazar todo" los
 -- huecos (las comillas ya estan puestas). Si queda alguno, aplicar_sql.py se niega
 -- a ejecutar (--dry-run los lista):
---   <MOVIL_FRANCISCO>  movil de Francisco (formato +34...), en Carmen y en Marta.
---   <MOVIL_TOMAS>      movil de Tomas, en Antonio y en Luis.
---   <MOVIL_JAIME>      movil de Jaime, en Remedios y en Pilar.
+--   <MOVIL_FRANCISCO>  movil de Fran (formato +34...), en Carmen y en Fran.
+--   <MOVIL_TOMAS>      movil de Tomas, en Antonio y en Tomas.
+--   <MOVIL_JAIME>      movil de Jaime, en Remedios y en Jaime.
 -- Los tres deben estar en ListaBlanca y sus duenos haber dado el OK.
 --
 -- Ids fijos (coinciden con demo/personas.py):
 --   mayores   d3e00000-0000-4000-8000-0000000000{11,12,13}  Carmen, Antonio, Remedios
---   familiares d3e00000-0000-4000-8000-0000000000{21,22,23} Marta, Luis, Pilar
+--   familiares d3e00000-0000-4000-8000-0000000000{21,22,23} Fran, Tomas, Jaime
 -- Cada familiar es el contacto de aviso de su persona mayor (hito 1) y comparte
 -- movil con ella, asi quien hace la demo recibe las dos llamadas en su telefono.
 --
@@ -33,12 +33,12 @@ INSERT INTO callbot.callbot_person (id, given_name, family_name, timezone, admin
 
 INSERT INTO callbot.callbot_person (id, given_name, family_name, timezone, admin_account_id) VALUES (CAST('d3e00000-0000-4000-8000-000000000013' AS uuid), 'Remedios', 'Demo (demo)', 'Europe/Madrid', CAST('d3e00000-0000-4000-8000-000000000023' AS uuid)) ON CONFLICT DO NOTHING;
 
--- Familiares (cuentas ficticias).
-INSERT INTO callbot.callbot_contact (account_id, display_name, person_id, role) VALUES (CAST('d3e00000-0000-4000-8000-000000000021' AS uuid), 'Marta (hija)', CAST('d3e00000-0000-4000-8000-000000000011' AS uuid), 'family') ON CONFLICT DO NOTHING;
+-- Familiares (cuentas de demo; la voz lee display_name tal cual).
+INSERT INTO callbot.callbot_contact (account_id, display_name, person_id, role) VALUES (CAST('d3e00000-0000-4000-8000-000000000021' AS uuid), 'Fran', CAST('d3e00000-0000-4000-8000-000000000011' AS uuid), 'family') ON CONFLICT DO NOTHING;
 
-INSERT INTO callbot.callbot_contact (account_id, display_name, person_id, role) VALUES (CAST('d3e00000-0000-4000-8000-000000000022' AS uuid), 'Luis (hijo)', CAST('d3e00000-0000-4000-8000-000000000012' AS uuid), 'family') ON CONFLICT DO NOTHING;
+INSERT INTO callbot.callbot_contact (account_id, display_name, person_id, role) VALUES (CAST('d3e00000-0000-4000-8000-000000000022' AS uuid), 'Tomás', CAST('d3e00000-0000-4000-8000-000000000012' AS uuid), 'family') ON CONFLICT DO NOTHING;
 
-INSERT INTO callbot.callbot_contact (account_id, display_name, person_id, role) VALUES (CAST('d3e00000-0000-4000-8000-000000000023' AS uuid), 'Pilar (nieta)', CAST('d3e00000-0000-4000-8000-000000000013' AS uuid), 'family') ON CONFLICT DO NOTHING;
+INSERT INTO callbot.callbot_contact (account_id, display_name, person_id, role) VALUES (CAST('d3e00000-0000-4000-8000-000000000023' AS uuid), 'Jaime', CAST('d3e00000-0000-4000-8000-000000000013' AS uuid), 'family') ON CONFLICT DO NOTHING;
 
 -- Resumen diario de hoy, distinto en cada carril: Carmen activa, Antonio con poca
 -- actividad y mucho tiempo inactivo, Remedios sale a pasear.
