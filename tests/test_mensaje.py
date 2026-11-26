@@ -113,3 +113,14 @@ def test_el_mensaje_de_aviso_no_ensena_los_nombres_en_su_representacion() -> Non
 
     assert "Carmen" not in repr(mensaje)
     assert "Francisco" not in repr(mensaje)
+
+
+def test_mensaje_de_aviso_usa_el_tipo_de_alerta_del_reloj() -> None:
+    mensaje = construir_mensaje_aviso(
+        "watch_alarm", "Carmen", "Francisco", tipo_alerta="fall"
+    )
+
+    assert _texto(mensaje.detalle) == texto_detalle(
+        "watch_alarm", "Carmen", tipo_alerta="fall"
+    )
+    assert "posible caída" in _texto(mensaje.detalle)

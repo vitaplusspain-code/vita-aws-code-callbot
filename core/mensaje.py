@@ -41,11 +41,12 @@ def construir_mensaje_aviso(
     familiar: str,
     *,
     frases: Mapping[str, str] = FRASES_POR_REGLA,
+    tipo_alerta: str | None = None,
 ) -> MensajeAviso:
     """Devuelve saludo y detalle en SSML; los nombres se escapan una sola vez."""
     return MensajeAviso(
         saludo=construir_ssml(texto_saludo(familiar)),
-        detalle=construir_ssml(texto_detalle(rule_id, persona, frases)),
+        detalle=construir_ssml(texto_detalle(rule_id, persona, frases, tipo_alerta)),
     )
 
 

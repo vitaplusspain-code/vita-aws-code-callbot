@@ -152,3 +152,24 @@ def test_reglas_con_una_regla_invalida_son_un_error_de_configuracion(
         ReglasAviso(reglas_siempre=frozenset({regla}), antiguedad_maxima_segundos=60)
 
     assert info.value.__context__ is None
+
+
+def test_alerta_sin_tipo_lo_deja_a_none() -> None:
+    assert _alerta().tipo_alerta is None
+
+
+@pytest.mark.parametrize("tipo", ["sos", "fall"])
+def test_alerta_admite_los_tipos_de_la_lista_blanca(tipo: str) -> None:
+    assert _alerta(tipo_alerta=tipo).tipo_alerta == tipo
+
+
+@pytest.mark.parametrize("tipo", ["otra", "SOS", " sos", "", 7, ["sos"], {"a": 1}])
+def test_alerta_descarta_un_tipo_fuera_de_la_lista_sin_registrarlo(
+    tipo: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        alerta = _alerta(tipo_alerta=tipo)
+
+    assert alerta.tipo_alerta is None
+    assert caplog.records == []
+    assert repr(tipo) not in caplog.text

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Any
 
 import boto3
@@ -13,7 +14,7 @@ from botocore.stub import Stubber
 
 import adapters.aurora as modulo_aurora
 from adapters.aurora import CONFIG_AURORA, AuroraAdapter
-from core.alerta import Alerta
+from core.alerta import _TIPOS_ALERTA, Alerta
 from core.destinatario import Destinatario
 from core.errores import DatosInvalidos, ErrorBaseDatos, ErrorConfiguracion
 from core.puertos import RepositorioAvisos, Reserva
@@ -379,6 +380,80 @@ def test_alerta_abierta_calcula_la_antiguedad_en_sql() -> None:
     assert "extract(epoch from now() - a.opened_at)" in sql
     assert "callbot_open_alert" in sql
     assert "callbot_person" in sql
+
+
+def test_alerta_abierta_lee_solo_el_tipo_de_la_lista_blanca_de_detail() -> None:
+    sql = modulo_aurora.SQL_ALERTA_ABIERTA
+
+    assert "a.detail" in sql
+    assert "AS tipo_alerta" in sql
+    assert "'sos'" in sql
+    assert "'fall'" in sql
+    assert "::" not in sql
+    assert "a.detail," not in sql
+    assert "a.detail AS" not in sql
+
+
+def test_la_lista_blanca_del_sql_es_la_del_modelo() -> None:
+    en_sql = re.search(
+        r"lower\(btrim\(a\.detail ->> 'kind'\)\) IN \(([^)]*)\)",
+        modulo_aurora.SQL_ALERTA_ABIERTA,
+    )
+
+    assert en_sql
+    assert set(re.findall(r"'([a-z]+)'", en_sql.group(1))) == _TIPOS_ALERTA
+    assert "lower(btrim(a.detail ->> 'kind'))" in modulo_aurora.SQL_ALERTA_ABIERTA
+
+
+@pytest.mark.parametrize("tipo", ["sos", "fall"])
+def test_alerta_abierta_lee_el_tipo_de_alerta(tipo: str) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(
+            stubber,
+            modulo_aurora.SQL_ALERTA_ABIERTA,
+            PARAMS_ALERTA,
+            [{**FILA_ALERTA, "tipo_alerta": tipo}],
+        )
+
+        alerta = _adaptador(cliente).alerta_abierta(ALERT_ID)
+
+    assert alerta is not None
+    assert alerta.tipo_alerta == tipo
+
+
+@pytest.mark.parametrize("tipo", [None, "otra", "SOS", "", 3, {"a": 1}])
+def test_alerta_abierta_descarta_un_tipo_que_no_es_de_la_lista(tipo: Any) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(
+            stubber,
+            modulo_aurora.SQL_ALERTA_ABIERTA,
+            PARAMS_ALERTA,
+            [{**FILA_ALERTA, "tipo_alerta": tipo}],
+        )
+
+        alerta = _adaptador(cliente).alerta_abierta(ALERT_ID)
+
+    assert alerta is not None
+    assert alerta.tipo_alerta is None
+
+
+def test_alerta_abierta_sin_sos_ni_caida_no_registra_el_detalle(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber, caplog.at_level("DEBUG"):
+        _lectura(
+            stubber,
+            modulo_aurora.SQL_ALERTA_ABIERTA,
+            PARAMS_ALERTA,
+            [{**FILA_ALERTA, "tipo_alerta": "secreto-de-salud"}],
+        )
+
+        _adaptador(cliente).alerta_abierta(ALERT_ID)
+
+    assert "secreto-de-salud" not in caplog.text
 
 
 def test_alerta_abierta_sin_filas_devuelve_none() -> None:

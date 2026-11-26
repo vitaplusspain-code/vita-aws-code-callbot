@@ -93,7 +93,10 @@ SQL_ALERTA_ABIERTA = (
     "SELECT a.id AS alert_id, a.person_id, a.rule_id, a.severity, "
     "CAST(floor(extract(epoch from now() - a.opened_at)) AS integer) "
     "AS antiguedad_segundos, "
-    "p.given_name AS persona_nombre "
+    "p.given_name AS persona_nombre, "
+    # Del JSON `detail` solo sale `kind`, y solo si es de la lista blanca.
+    "CASE WHEN lower(btrim(a.detail ->> 'kind')) IN ('sos', 'fall') "
+    "THEN lower(btrim(a.detail ->> 'kind')) END AS tipo_alerta "
     f"FROM {ESQUEMA_CALLBOT}.callbot_open_alert a "
     f"JOIN {ESQUEMA_CALLBOT}.callbot_person p ON p.id = a.person_id "
     "WHERE a.id = :alert_id"

@@ -9,8 +9,11 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 __all__ = [
+    "FRASES_ALARMA_RELOJ",
     "FRASES_POR_REGLA",
+    "FRASE_ALARMA_RELOJ",
     "FRASE_GENERICA",
+    "REGLA_ALARMA_RELOJ",
     "VERSION_GUION",
     "texto_detalle",
     "texto_saludo",
@@ -37,18 +40,44 @@ FRASE_GENERICA = "VitaPlus ha registrado una alerta importante de {persona}."
 FRASES_POR_REGLA: Mapping[str, str] = MappingProxyType({})
 
 
+# Alertas del reloj: la regla `watch_alarm` trae en `detail.kind` si ha sido un SOS
+# (`sos`) o una caída (`fall`). Sin un tipo válido se dice «alerta del reloj».
+REGLA_ALARMA_RELOJ = "watch_alarm"
+FRASES_ALARMA_RELOJ: Mapping[str, str] = MappingProxyType(
+    {
+        "sos": "{persona} ha pulsado el botón de emergencia de su reloj.",
+        "fall": "El reloj de {persona} ha detectado una posible caída.",
+    }
+)
+FRASE_ALARMA_RELOJ = "VitaPlus ha recibido una alerta del reloj de {persona}."
+
+
 def texto_saludo(familiar: str) -> str:
     """Saludo con el nombre del familiar; no dice nada de la persona ni del motivo."""
     return _SALUDO.replace("{familiar}", familiar)
 
 
+def _frase_de(rule_id: str, frases: Mapping[str, str], tipo_alerta: str | None) -> str:
+    """Frase de la regla; la de `watch_alarm` depende del tipo de alerta."""
+    if rule_id in frases:
+        return frases[rule_id]
+    if rule_id == REGLA_ALARMA_RELOJ:
+        return FRASES_ALARMA_RELOJ.get(tipo_alerta or "", FRASE_ALARMA_RELOJ)
+    return FRASE_GENERICA
+
+
 def texto_detalle(
-    rule_id: str, persona: str, frases: Mapping[str, str] = FRASES_POR_REGLA
+    rule_id: str,
+    persona: str,
+    frases: Mapping[str, str] = FRASES_POR_REGLA,
+    tipo_alerta: str | None = None,
 ) -> str:
     """Motivo del aviso (frase de la regla o la genérica) y cierre con el 112.
+
+    `tipo_alerta` (`sos` o `fall`) solo cuenta en las alertas del reloj.
 
     Se sustituye con `replace` en una sola pasada: una frase mal escrita no
     lanza excepción y un nombre con llaves no se vuelve a interpretar.
     """
-    frase = frases.get(rule_id, FRASE_GENERICA)
+    frase = _frase_de(rule_id, frases, tipo_alerta)
     return (frase + _CIERRE).replace("{persona}", persona)
