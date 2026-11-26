@@ -5,6 +5,7 @@
     "EntryPointPosition": { "x": 40, "y": 40 },
     "ActionMetadata": {
       "ba6b209f-8501-41a4-9e60-228e00d9d545": { "Position": { "x": 200, "y": 40 } },
+      "20e605d6-688a-4cd6-adec-f08d2f8db474": { "Position": { "x": 340, "y": 200 } },
       "7cf4fb77-1a54-43cd-bae9-a5b554285543": { "Position": { "x": 480, "y": 40 } },
       "0bbc8ebd-04f6-422a-9c03-59fd82760292": { "Position": { "x": 780, "y": 300 } },
       "9b7a0377-a967-4905-9527-9e3aefe79060": { "Position": { "x": 1080, "y": 40 } }
@@ -18,6 +19,22 @@
         "TextToSpeechVoice": "Lucia",
         "TextToSpeechEngine": "neural",
         "TextToSpeechStyle": "None"
+      },
+      "Transitions": {
+        "NextAction": "20e605d6-688a-4cd6-adec-f08d2f8db474",
+        "Errors": [
+          {
+            "NextAction": "9b7a0377-a967-4905-9527-9e3aefe79060",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "20e605d6-688a-4cd6-adec-f08d2f8db474",
+      "Type": "UpdateContactData",
+      "Parameters": {
+        "LanguageCode": "es-ES"
       },
       "Transitions": {
         "NextAction": "7cf4fb77-1a54-43cd-bae9-a5b554285543",

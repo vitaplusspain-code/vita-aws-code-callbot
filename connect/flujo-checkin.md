@@ -25,7 +25,7 @@ El JSON no lleva el ARN del alias: en su lugar tiene el marcador `SUSTITUIR_ARN_
 
 El JSON sigue el *Flow language* de Connect (versión `2019-10-30`) y lo comprueba `tests/test_flujo_checkin.py`.
 
-**Problema conocido de las posiciones:** al importar `flujo-aviso.json` (08/11) los bloques salieron amontonados, porque el editor ignoró `Metadata.ActionMetadata.*.Position`. Este JSON usa el mismo formato, así que lo normal es que pase lo mismo. Es solo la colocación en el editor y no afecta a la llamada: arrastra los cuatro bloques para verlos. Si la importación fallara, usa la opción B.
+**Problema conocido de las posiciones:** al importar `flujo-aviso.json` (08/11) los bloques salieron amontonados, porque el editor ignoró `Metadata.ActionMetadata.*.Position`. Este JSON usa el mismo formato, así que lo normal es que pase lo mismo. Es solo la colocación en el editor y no afecta a la llamada: arrastra los cinco bloques para verlos (el de idioma sale aparte, aunque en la consola es la casilla **Set language attribute** del bloque **Set voice**). Si la importación fallara, usa la opción B.
 
 ## Opción B: crearlo a mano
 
@@ -33,7 +33,7 @@ Crea un *Inbound flow* vacío con el nombre `vita-dev-callbot-flujo-checkin` y a
 
 | # | Bloque | Configuración | Salidas |
 |---|---|---|---|
-| 1 | **Set voice** | Idioma: español (España). Voz: **Lucia**. Activa la sustitución del estilo de habla y elige el motor **Neural**, sin estilo. | Success → 2. Error → 4. |
+| 1 | **Set voice** | Idioma: español (España). Voz: **Lucia**. Activa la sustitución del estilo de habla y elige el motor **Neural**, sin estilo. Marca también **Set language attribute**: con un bot de Lex V2 en un idioma distinto de en-US, sin esa casilla el bloque 2 falla al entrar (en el JSON es la acción `UpdateContactData` con `LanguageCode` = `es-ES`). | Success → 2. Error → 4. |
 | 2 | **Get customer input** (Lex) | Texto a voz definido a mano, interpretado como texto: `Hola, le llama el asistente automático de VitaPlus.` Pestaña **Amazon Lex**: bot `vita-dev-callbot-checkin`, alias `vita-dev-callbot-checkin-activo` (o el ARN del alias). **Atributos de sesión**: `call_id` = valor dinámico, atributo definido por el usuario `call_id` (`$.Attributes.call_id`); `x-amz-lex:audio:start-timeout-ms:*:*` = `6000`; `x-amz-lex:audio:end-timeout-ms:*:*` = `1200`. **Intents**: añade `Conversacion`. Sin *Initialize bot with message*. | Conversacion → 4. Default → 3. Timeout → 3 (si sale). Error → 3. |
 | 3 | **Play prompt** | Texto a voz definido a mano, interpretado como texto: `Lo siento, ha habido un problema y no puedo seguir hablando ahora. Si necesita ayuda urgente, llame al 112. Si piensa en hacerse daño, llame al 024. Hasta mañana.` | Success → 4. Error → 4. |
 | 4 | **Disconnect / hang up** | Sin configuración. | — |
@@ -51,6 +51,8 @@ El punto de entrada va al bloque 1. Guarda, publica y copia el identificador com
 5. Connect toma la salida **Conversacion** y cuelga. **No hay despedida en el flujo:** la Lambda siempre cierra con un mensaje (`adapters/lex.py` no deja un cierre mudo), así que otra frase aquí se oiría repetida.
 
 No hace falta un intent de inicio: cualquier primera frase llega a la Lambda, y la Lambda empieza la conversación cuando no hay estado.
+
+**Despertar la Lambda (arranque en frío).** Como Lex solo la invoca cuando la persona habla, la primera frase se notaba lenta. Por eso el lanzador (Irlanda), justo después de lanzar la primera llamada de cada ejecución, invoca en asíncrono (`InvocationType="Event"`) la Lambda de Frankfurt con `{"calentar": true}` (`adapters/despertador.py`), mientras la persona oye el tono. Solo ocurre si existe la variable `CONVERSACION_FUNCION_ARN`; el cliente se crea en la región del ARN. Necesita `lambda:InvokeFunction` del rol `vita-dev-callbot-lambda` sobre `arn:aws:lambda:eu-central-1:<cuenta>:function:vita-dev-callbot-conversacion`: sin ese permiso solo sale el WARNING `calentar_conversacion_fallo` y las llamadas salen igual.
 
 ## Ramas de error y sin respuesta
 
