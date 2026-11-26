@@ -28,6 +28,11 @@ _REGLA = TypeAdapter(ReglaId)
 Severidad = Literal["info", "low", "medium", "high", "critical"]
 _SEVERIDADES = frozenset(get_args(Severidad))
 
+# `detail.kind` de las alertas del reloj. Lista blanca: cualquier otro valor se
+# descarta, porque `detail` es un JSON de VitaPlus que no controlamos.
+TipoAlerta = Literal["sos", "fall"]
+_TIPOS_ALERTA = frozenset(get_args(TipoAlerta))
+
 
 class Alerta(BaseModel):
     """Alerta abierta, leída de `callbot_open_alert` con el nombre de la persona."""
@@ -42,6 +47,20 @@ class Alerta(BaseModel):
     # reciente (ante la duda, mejor avisar de un SOS).
     antiguedad_segundos: int
     persona_nombre: NombrePersona = Field(repr=False)
+    # `detail.kind` si vale `sos` o `fall`; en cualquier otro caso, `None`.
+    tipo_alerta: TipoAlerta | None = None
+
+    @field_validator("tipo_alerta", mode="before")
+    @classmethod
+    def _filtrar_tipo_alerta(cls, valor: object) -> str | None:
+        """Deja pasar solo `sos` o `fall` ya normalizados; el resto, `None`.
+
+        La normalización (minúsculas y espacios) la hace la consulta SQL. No se
+        registra nada: `detail` es un dato de VitaPlus que no controlamos.
+        """
+        if isinstance(valor, str) and valor in _TIPOS_ALERTA:
+            return valor
+        return None
 
     @field_validator("severity", mode="before")
     @classmethod

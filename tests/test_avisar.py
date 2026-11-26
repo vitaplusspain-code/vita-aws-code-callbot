@@ -104,6 +104,25 @@ def test_el_mensaje_nombra_al_familiar_en_el_saludo_y_a_la_persona_en_el_detalle
     assert "Carmen" in mensaje.detalle
 
 
+@pytest.mark.parametrize(
+    ("tipo", "fragmento"),
+    [
+        ("sos", "botón de emergencia"),
+        ("fall", "posible caída"),
+        (None, "alerta del reloj"),
+    ],
+)
+def test_el_detalle_de_watch_alarm_depende_del_tipo_de_alerta(
+    tipo: str | None, fragmento: str
+) -> None:
+    alerta = ALERTA.model_copy(update={"rule_id": "watch_alarm", "tipo_alerta": tipo})
+    canal = CanalFalso()
+
+    _servicio(_repositorio(alerta), canal).avisar(ALERTA_ID)
+
+    assert fragmento in canal.llamadas[0][1].detalle
+
+
 def test_la_recepcion_se_registra_aunque_la_alerta_no_exista() -> None:
     repositorio = RepositorioFalso()
 
@@ -285,7 +304,7 @@ def test_si_falla_la_auditoria_no_se_llama() -> None:
 def test_si_no_se_puede_construir_el_mensaje_no_se_reserva(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def roto(*_: object) -> None:
+    def roto(*_: object, **__: object) -> None:
         raise ValueError("plantilla rota")
 
     monkeypatch.setattr("core.avisar.construir_mensaje_aviso", roto)

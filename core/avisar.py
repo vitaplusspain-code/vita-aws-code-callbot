@@ -132,7 +132,10 @@ class ServicioAviso:
         reserva. Un error no previsto marca la fila y se propaga.
         """
         mensaje = construir_mensaje_aviso(
-            alerta.rule_id, alerta.persona_nombre, destinatario.nombre
+            alerta.rule_id,
+            alerta.persona_nombre,
+            destinatario.nombre,
+            tipo_alerta=alerta.tipo_alerta,
         )
         reserva = Reserva(self.nuevo_id(), alerta, destinatario, VERSION_GUION)
         if not self.repositorio.reservar_llamada(reserva):
