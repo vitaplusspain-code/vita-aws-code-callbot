@@ -18,3 +18,8 @@ htmlcov/
 
 # Copias locales de los flujos de Connect con el ARN real
 connect/*.local.json
+
+# Frontal de demo (secretos y datos con moviles)
+*.local.sql
+demo/.env.local
+!demo/.env.example
