@@ -140,9 +140,26 @@ def _emergencia(evento: object) -> dict[str, Any]:
         return copy.deepcopy(_CLOSE_FIJO)
 
 
+def _calentar() -> dict[str, Any]:
+    """Crea el servicio (clientes de boto3) para que la primera frase vaya rápida."""
+    try:
+        _servicio()
+    except Exception as error:  # calentar nunca falla: el fallo real saldrá en Lex
+        logger.warning("calentar_sin_servicio", extra={"tipo": type(error).__name__})
+    logger.info("calentado")
+    return {"calentado": True}
+
+
 @logger.inject_lambda_context(log_event=False)
 def handler(event: object, context: object) -> dict[str, Any]:
-    """Atiende un evento de Lex V2 y devuelve siempre una respuesta válida."""
+    """Atiende un evento de Lex V2 y devuelve siempre una respuesta válida.
+
+    Un evento `{"calentar": true}` (del lanzador) solo despierta la Lambda: los
+    imports ya se pagaron al arrancar y aquí se crean los clientes (sin red ni
+    Aurora). Lex nunca envía esa clave.
+    """
+    if isinstance(event, dict) and event.get("calentar") is True:
+        return _calentar()
     try:
         return _atender(event)
     except Exception as error:  # última barrera: nunca se relanza a Lex

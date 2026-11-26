@@ -1,5 +1,6 @@
 import io
 import json
+import logging
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -349,3 +350,102 @@ def test_el_reloj_real_devuelve_la_hora_actual_con_zona() -> None:
 
     assert ahora.tzinfo is not None
     assert abs((datetime.now(UTC) - ahora).total_seconds()) < 5
+
+
+# --- despertar la conversación ------------------------------------------------
+
+ARN_CONVERSACION = (
+    "arn:aws:lambda:eu-central-1:123456789012:function:vita-dev-callbot-conversacion"
+)
+
+
+class LambdaFalsa:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.invocaciones: list[dict[str, Any]] = []
+        self.error = error
+
+    def invoke(self, **kwargs: Any) -> Mapping[str, Any]:
+        self.invocaciones.append(kwargs)
+        if self.error:
+            raise self.error
+        return {"StatusCode": 202}
+
+
+@pytest.fixture
+def lambda_falsa(
+    monkeypatch: pytest.MonkeyPatch, mundo: tuple[AuroraFalsa, ConnectFalso]
+) -> LambdaFalsa:
+    falsa = LambdaFalsa()
+    monkeypatch.setenv("CONVERSACION_FUNCION_ARN", ARN_CONVERSACION)
+    monkeypatch.setattr("adapters.despertador.boto3.client", lambda *_, **__: falsa)
+    modulo.limpiar_cache()
+    return falsa
+
+
+def test_despierta_la_conversacion_una_sola_vez_con_dos_llamadas(
+    lambda_falsa: LambdaFalsa, mundo: tuple[AuroraFalsa, ConnectFalso]
+) -> None:
+    resultado = _lanzar()
+
+    assert resultado["llamadas"] == 2
+    assert len(lambda_falsa.invocaciones) == 1
+    invocacion = lambda_falsa.invocaciones[0]
+    assert invocacion["FunctionName"] == ARN_CONVERSACION
+    assert invocacion["InvocationType"] == "Event"
+    assert json.loads(invocacion["Payload"]) == {"calentar": True}
+
+
+def test_un_fallo_al_despertar_no_cambia_el_resultado(
+    lambda_falsa: LambdaFalsa,
+    mundo: tuple[AuroraFalsa, ConnectFalso],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    lambda_falsa.error = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "x"}}, "Invoke"
+    )
+
+    resultado = _lanzar()
+
+    assert resultado["estado"] == "ok"
+    assert resultado["llamadas"] == 2
+    aviso = next(r for r in caplog.records if r.levelno == logging.WARNING)
+    assert aviso.getMessage() == "calentar_conversacion_fallo"
+    assert aviso.codigo == "AccessDeniedException"  # type: ignore[attr-defined]
+
+
+def test_sin_variable_no_se_despierta_nada(
+    monkeypatch: pytest.MonkeyPatch, mundo: tuple[AuroraFalsa, ConnectFalso]
+) -> None:
+    falsa = LambdaFalsa()
+    monkeypatch.setattr("adapters.despertador.boto3.client", lambda *_, **__: falsa)
+    monkeypatch.setenv("CONVERSACION_FUNCION_ARN", "")
+    modulo.limpiar_cache()
+
+    resultado = _lanzar()
+
+    assert resultado["llamadas"] == 2
+    assert falsa.invocaciones == []
+
+
+def test_sin_llamadas_no_se_despierta_nada(
+    lambda_falsa: LambdaFalsa, mundo: tuple[AuroraFalsa, ConnectFalso]
+) -> None:
+    mundo[0].filas.clear()
+
+    resultado = _lanzar()
+
+    assert resultado["llamadas"] == 0
+    assert lambda_falsa.invocaciones == []
+
+
+# --- logs de core y adapters ---------------------------------------------------
+
+
+@pytest.mark.parametrize("paquete", ["core", "adapters"])
+def test_los_logs_de_core_y_adapters_salen_por_el_logger_del_handler(
+    paquete: str,
+) -> None:
+    # Sin esto, `calentar_conversacion_ok` (INFO, en adapters) no llega a los logs.
+    registro = logging.getLogger(paquete)
+
+    assert modulo.logger.registered_handler in registro.handlers

@@ -1,5 +1,6 @@
 """Aislamiento común: sin credenciales ni red reales en ningún test."""
 
+import logging
 import os
 import socket
 from collections.abc import Iterator
@@ -31,3 +32,10 @@ def _aislar_aws_y_red(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(socket.socket, "connect_ex", _red_bloqueada)
     monkeypatch.setattr(socket, "create_connection", _red_bloqueada)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _logs_de_adapters_hacia_caplog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los handlers cortan la propagación de `core` y `adapters`; aquí vuelve."""
+    for nombre in ("core", "adapters"):
+        monkeypatch.setattr(logging.getLogger(nombre), "propagate", True)

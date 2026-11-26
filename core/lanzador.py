@@ -34,6 +34,7 @@ __all__ = [
     "ZONA_HORARIA",
     "CanalCheckin",
     "Candidato",
+    "Despertador",
     "RepositorioCheckinDiario",
     "ReservaCheckin",
     "ResumenLanzamiento",
@@ -139,6 +140,15 @@ class CanalCheckin(Protocol):
         ...
 
 
+@runtime_checkable
+class Despertador(Protocol):
+    """Despierta la Lambda de la conversación para que no arranque en frío."""
+
+    def despertar(self) -> None:
+        """Pide el despertar; nunca lanza ni debe retrasar el lanzamiento."""
+        ...
+
+
 def toca_llamar(candidato: Candidato, ahora: datetime) -> bool:
     """Indica si `ahora` cae en la ventana de llamada de la persona.
 
@@ -158,6 +168,10 @@ def toca_llamar(candidato: Candidato, ahora: datetime) -> bool:
     return inicio <= local < inicio + VENTANA_TOLERANCIA
 
 
+def _salio_alguna_llamada(resumen: ResumenLanzamiento) -> bool:
+    return resumen.llamadas + resumen.llamadas_sin_registro > 0
+
+
 def _uuid_nuevo() -> str:
     return str(uuid4())
 
@@ -170,6 +184,7 @@ class ServicioCheckin:
     canal: CanalCheckin
     lista_blanca: ListaBlanca
     nuevo_id: Callable[[], str] = _uuid_nuevo
+    despertador: Despertador | None = None
 
     def lanzar(
         self, ahora: datetime, queda_tiempo: Callable[[], bool] = lambda: True
@@ -187,11 +202,20 @@ class ServicioCheckin:
         )
         permitidos = [c for c in debidos if self.lista_blanca.permite(c.telefono)]
         resumen = ResumenLanzamiento(fuera_lista_blanca=len(debidos) - len(permitidos))
+        despertado = False
         for indice, candidato in enumerate(permitidos):
             if indice >= LIMITE_POR_INVOCACION or not queda_tiempo():
                 return replace(resumen, pendientes=len(permitidos) - indice)
             resumen = self._llamar(candidato, resumen)
+            if not despertado and _salio_alguna_llamada(resumen):
+                despertado = True
+                self._despertar()
         return resumen
+
+    def _despertar(self) -> None:
+        """Una sola vez, justo tras la primera llamada: el aviso ya está sonando."""
+        if self.despertador is not None:
+            self.despertador.despertar()
 
     def _llamar(
         self, candidato: Candidato, resumen: ResumenLanzamiento
