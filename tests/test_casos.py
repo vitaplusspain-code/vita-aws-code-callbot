@@ -52,5 +52,13 @@ def test_un_nombre_con_llaves_no_rompe_la_frase() -> None:
     assert "{persona}" in _detalle(Caso.SIN_ACTIVIDAD_HOY, "{persona}")
 
 
+@pytest.mark.parametrize("caso", list(Caso))
+def test_cada_detalle_habla_de_su_familiar(caso: Caso) -> None:
+    detalle = _detalle(caso)
+
+    assert detalle.startswith("Este aviso no es una emergencia. ")
+    assert f"su familiar {PERSONA}" in detalle
+
+
 def test_cada_caso_tiene_un_detalle_distinto() -> None:
     assert len({_detalle(c) for c in Caso}) == len(Caso)
