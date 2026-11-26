@@ -106,8 +106,8 @@ def test_todas_las_acciones_son_alcanzables(
     assert vistas == set(acciones)
 
 
-def test_empieza_fijando_la_voz_lucia_neural_y_pasa_a_lex(
-    flujo: dict[str, object], acciones: Acciones, lex: Accion
+def test_empieza_fijando_la_voz_lucia_neural_y_pasa_al_idioma(
+    flujo: dict[str, object], acciones: Acciones
 ) -> None:
     voz = acciones[flujo["StartAction"]]
 
@@ -117,9 +117,24 @@ def test_empieza_fijando_la_voz_lucia_neural_y_pasa_a_lex(
         "TextToSpeechEngine": "neural",
         "TextToSpeechStyle": "None",
     }
-    assert voz["Transitions"]["NextAction"] == lex["Identifier"]
+    assert _tipo_de(acciones, voz["Transitions"]["NextAction"]) == "UpdateContactData"
     # Sin voz española no se habla: se cuelga.
     errores = _errores(voz)
+    assert set(errores) == {"NoMatchingError"}
+    assert _tipo_de(acciones, errores["NoMatchingError"]) == "DisconnectParticipant"
+
+
+def test_fija_el_idioma_del_contacto_en_espanol_antes_de_lex(
+    flujo: dict[str, object], acciones: Acciones, lex: Accion
+) -> None:
+    # Con Lex V2 en un idioma distinto de en-US, «Get customer input» falla
+    # si el contacto no lleva el idioma (casilla «Set language attribute»).
+    voz = acciones[flujo["StartAction"]]
+    idioma = acciones[voz["Transitions"]["NextAction"]]
+
+    assert idioma["Parameters"] == {"LanguageCode": "es-ES"}
+    assert idioma["Transitions"]["NextAction"] == lex["Identifier"]
+    errores = _errores(idioma)
     assert set(errores) == {"NoMatchingError"}
     assert _tipo_de(acciones, errores["NoMatchingError"]) == "DisconnectParticipant"
 
@@ -172,11 +187,12 @@ def test_el_aviso_inicial_se_identifica_como_asistente_automatico(
 
 
 def test_el_flujo_no_toca_la_grabacion_ni_los_registros(acciones: Acciones) -> None:
-    """Solo los cuatro bloques del guion: nada de grabar ni de registrar."""
+    """Solo los cinco bloques del guion: nada de grabar ni de registrar."""
     tipos = {a["Type"] for a in acciones.values()}
 
     assert tipos == {
         "UpdateContactTextToSpeechVoice",
+        "UpdateContactData",
         "ConnectParticipantWithLexBot",
         "MessageParticipant",
         "DisconnectParticipant",

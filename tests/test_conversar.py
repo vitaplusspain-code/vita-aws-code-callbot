@@ -151,14 +151,12 @@ def test_si_guardar_falla_se_devuelve_el_turno_y_se_registra_sin_datos(
     servicio = _servicio(registro=RegistroQueLanza())
 
     with caplog.at_level(logging.WARNING):
-        turno = servicio.responder(
-            CALL_ID, CONTACTO, ESTADO_COMIDA, "sí, he comido pan"
-        )
+        turno = servicio.responder(CALL_ID, CONTACTO, ESTADO_COMIDA, "sí, he comido")
 
     salida = caplog.text
     assert turno.estado.paso is Paso.QUE_COMIDO
     assert "ErrorBaseDatos" in salida
-    assert "pan" not in salida
+    assert "comido" not in salida
     assert "Marisol" not in salida
 
 

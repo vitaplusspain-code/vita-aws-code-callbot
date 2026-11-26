@@ -67,3 +67,13 @@ class CanalCheckinFalso:
         ):
             raise self.error
         return f"contacto-{len(self.llamadas)}"
+
+
+@dataclass
+class DespertadorFalso:
+    """Implementa `Despertador`: cuenta las veces que se le pide despertar."""
+
+    veces: int = 0
+
+    def despertar(self) -> None:
+        self.veces += 1

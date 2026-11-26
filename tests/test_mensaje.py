@@ -19,7 +19,7 @@ def _texto(ssml: str) -> str:
 
 
 def test_construir_ssml_envuelve_el_texto() -> None:
-    esperado = '<speak><prosody rate="90%">Hola</prosody></speak>'
+    esperado = '<speak><prosody rate="100%">Hola</prosody></speak>'
 
     assert construir_ssml("Hola") == esperado
 

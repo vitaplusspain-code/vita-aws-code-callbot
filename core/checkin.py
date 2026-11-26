@@ -18,6 +18,7 @@ from core.checkin_guion import (
     TipoRespuesta,
     Trato,
 )
+from core.comida import limpiar_comida, plato_claro
 from core.errores import EstadoInvalido, NombreInvalido, TratoInvalido
 from core.interprete import LONGITUD_MAXIMA_TEXTO, Interprete
 from core.normalizar import limpiar_texto
@@ -215,6 +216,11 @@ def _observacion(pregunta: Pregunta, valor: str, texto: str) -> Observacion:
     )
 
 
+def _observacion_limpia(pregunta: Pregunta, valor: str, texto: str) -> Observacion:
+    """Observación de `que_ha_comido` sin relleno; si no queda nada, el original."""
+    return _observacion(pregunta, limpiar_comida(valor) or valor, texto)
+
+
 def _turno_riesgo(senal: SenalRiesgo, nombre: str | None, trato: Trato) -> Turno:
     textos = TEXTOS[trato]
     es_autolesion = senal.kind is TipoRiesgo.SELF_HARM
@@ -289,7 +295,18 @@ def avanzar(
             texto_a_decir=_decir(estado.paso, trato, nombre, aviso),
         )
     siguiente = _siguiente(pregunta, valor)
-    observaciones = () if valor is None else (_observacion(pregunta, valor, limpio),)
+    if valor is None:
+        observaciones: tuple[Observacion, ...] = ()
+    elif pregunta.paso is Paso.QUE_COMIDO:
+        observaciones = (_observacion_limpia(pregunta, valor, limpio),)
+    else:
+        observaciones = (_observacion(pregunta, valor, limpio),)
+    if valor == "si" and pregunta.paso is Paso.COMIDA:
+        plato = plato_claro(limpio)
+        if plato is not None:  # ya lo dijo: no se repite la pregunta
+            detalle = _PREGUNTAS[Paso.QUE_COMIDO]
+            observaciones += (_observacion(detalle, plato, limpio),)
+            siguiente = _siguiente(detalle, plato)
     return Turno(
         estado=EstadoCheckin(siguiente),
         texto_a_decir=_decir(siguiente, trato, nombre),

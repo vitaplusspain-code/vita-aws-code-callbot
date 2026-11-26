@@ -450,3 +450,42 @@ def test_el_adaptador_de_aurora_no_se_carga_sin_aurora(
     modulo.handler(_evento("lex-inicio.json"), CONTEXTO)
 
     assert "adapters.aurora_checkin" not in sys.modules
+
+
+def test_calentar_responde_al_momento_sin_pasar_por_lex() -> None:
+    respuesta = modulo.handler({"calentar": True}, CONTEXTO)
+
+    assert respuesta == {"calentado": True}
+
+
+def test_calentar_crea_el_servicio_para_calentar_los_clientes() -> None:
+    modulo.handler({"calentar": True}, CONTEXTO)
+
+    assert modulo._servicio.cache_info().currsize == 1
+
+
+def test_calentar_no_falla_si_el_servicio_no_se_puede_crear(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _rompe() -> None:
+        raise RuntimeError("sin configuracion")
+
+    monkeypatch.setattr(modulo, "_servicio", _rompe)
+
+    assert modulo.handler({"calentar": True}, CONTEXTO) == {"calentado": True}
+
+
+@pytest.mark.parametrize("valor", [False, None, "true", 1, 0])
+def test_calentar_solo_con_true_exacto(valor: object) -> None:
+    respuesta = modulo.handler(
+        {**_evento("lex-inicio.json"), "calentar": valor}, CONTEXTO
+    )
+
+    assert "sessionState" in respuesta
+
+
+def test_un_evento_de_lex_real_sigue_su_camino() -> None:
+    respuesta = modulo.handler(_evento("lex-inicio.json"), CONTEXTO)
+
+    assert "calentado" not in respuesta
+    assert "sessionState" in respuesta

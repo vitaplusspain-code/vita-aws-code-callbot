@@ -13,13 +13,18 @@ from core.lanzador import (
     VERSION_GUION_LLAMADA,
     CanalCheckin,
     Candidato,
+    Despertador,
     RepositorioCheckinDiario,
     ReservaCheckin,
     ServicioCheckin,
     toca_llamar,
 )
 from core.lista_blanca import ListaBlanca
-from tests.dobles_lanzador import CanalCheckinFalso, RepositorioDiarioFalso
+from tests.dobles_lanzador import (
+    CanalCheckinFalso,
+    DespertadorFalso,
+    RepositorioDiarioFalso,
+)
 
 TEL = "+34611111111"
 TEL_2 = "+34622222222"
@@ -408,3 +413,98 @@ def test_el_servicio_usa_uuid_por_defecto() -> None:
     servicio.lanzar(LUNES_18_00)
 
     assert len(repo.reservas[0].call_id) == 36
+
+
+# --- despertar la conversación -------------------------------------------------
+
+
+def _servicio_con_despertador(
+    repo: RepositorioDiarioFalso,
+    canal: CanalCheckinFalso,
+    despertador: DespertadorFalso,
+) -> ServicioCheckin:
+    ids = count(1)
+    return ServicioCheckin(
+        repositorio=repo,
+        canal=canal,
+        lista_blanca=ListaBlanca(frozenset({TEL, TEL_2})),
+        nuevo_id=lambda: f"00000000-0000-0000-0000-{next(ids) + 900:012d}",
+        despertador=despertador,
+    )
+
+
+def test_el_doble_cumple_el_puerto_despertador() -> None:
+    assert isinstance(DespertadorFalso(), Despertador)
+
+
+def test_despierta_una_sola_vez_aunque_haya_varias_llamadas() -> None:
+    repo = RepositorioDiarioFalso(
+        candidatos_hoy=[_candidato(1, TEL), _candidato(2, TEL_2)]
+    )
+    despertador = DespertadorFalso()
+
+    resumen = _servicio_con_despertador(repo, CanalCheckinFalso(), despertador).lanzar(
+        LUNES_18_00
+    )
+
+    assert resumen.llamadas == 2
+    assert despertador.veces == 1
+
+
+def test_despierta_justo_despues_de_la_primera_llamada_lanzada() -> None:
+    eventos: list[str] = []
+
+    class Canal(CanalCheckinFalso):
+        def iniciar_llamada_checkin(self, destino: str, call_id: str) -> str:
+            eventos.append("llamada")
+            return super().iniciar_llamada_checkin(destino, call_id)
+
+    class DespertadorOrdenado(DespertadorFalso):
+        def despertar(self) -> None:
+            eventos.append("despertar")
+            super().despertar()
+
+    repo = RepositorioDiarioFalso(
+        candidatos_hoy=[_candidato(1, TEL), _candidato(2, TEL_2)]
+    )
+
+    _servicio_con_despertador(repo, Canal(), DespertadorOrdenado()).lanzar(LUNES_18_00)
+
+    assert eventos == ["llamada", "despertar", "llamada"]
+
+
+def test_no_despierta_si_no_se_lanzo_ninguna_llamada() -> None:
+    despertador = DespertadorFalso()
+    sin_candidatos = RepositorioDiarioFalso()
+    servicio = _servicio_con_despertador(
+        sin_candidatos, CanalCheckinFalso(), despertador
+    )
+    servicio.lanzar(LUNES_18_00)
+
+    fallida = RepositorioDiarioFalso(candidatos_hoy=[_candidato()])
+    canal = CanalCheckinFalso(error=ErrorConnect("fallo"))
+    _servicio_con_despertador(fallida, canal, despertador).lanzar(LUNES_18_00)
+
+    assert despertador.veces == 0
+
+
+def test_despierta_si_la_llamada_salio_aunque_no_se_guardara_el_contacto() -> None:
+    repo = RepositorioDiarioFalso(
+        candidatos_hoy=[_candidato()],
+        error_al_registrar_contacto=ErrorBaseDatos("fallo"),
+    )
+    despertador = DespertadorFalso()
+
+    _servicio_con_despertador(repo, CanalCheckinFalso(), despertador).lanzar(
+        LUNES_18_00
+    )
+
+    assert despertador.veces == 1
+
+
+def test_sin_despertador_el_lanzamiento_es_el_de_siempre() -> None:
+    repo = RepositorioDiarioFalso(candidatos_hoy=[_candidato()])
+
+    resumen = _servicio(repo, CanalCheckinFalso()).lanzar(LUNES_18_00)
+
+    assert resumen.llamadas == 1

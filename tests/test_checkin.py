@@ -94,11 +94,76 @@ def test_recorrido_completo_con_comida() -> None:
     assert turno.terminado
     assert turno.estado.terminado
     assert turno.observaciones == (
-        Observacion(
-            "que_ha_comido", None, "Un poco de sopa y fruta", "Un poco de sopa y fruta"
-        ),
+        Observacion("que_ha_comido", None, "sopa y fruta", "Un poco de sopa y fruta"),
     )
     assert turno.senal_riesgo is None
+
+
+def test_si_con_plato_guarda_las_dos_observaciones_y_salta_la_pregunta() -> None:
+    turno = _avanzar(EstadoCheckin(Paso.COMIDA, 0), "sí he comido hoy fabada justo")
+
+    assert turno.terminado
+    assert turno.texto_a_decir == DESPEDIDA
+    assert turno.observaciones == (
+        Observacion("comida_tomada", "si", None, "sí he comido hoy fabada justo"),
+        Observacion("que_ha_comido", None, "fabada", "sí he comido hoy fabada justo"),
+    )
+
+
+def test_si_sin_plato_sigue_preguntando_que_ha_comido() -> None:
+    turno = _avanzar(EstadoCheckin(Paso.COMIDA, 0), "sí")
+
+    assert turno.estado.paso is Paso.QUE_COMIDO
+    assert turno.texto_a_decir == "¿Qué ha comido?"
+    assert [o.indicator_code for o in turno.observaciones] == ["comida_tomada"]
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "sí muy bien gracias",
+        "sí, pero no he comido el postre",
+        "sí, no mucho",
+        "sí, a las dos",
+    ],
+)
+def test_si_ambiguo_no_salta_la_pregunta_de_que_ha_comido(texto: str) -> None:
+    turno = avanzar(
+        EstadoCheckin(Paso.COMIDA, 0),
+        texto,
+        InterpreteFijo("si"),
+        "Carmen",
+        Trato.USTED,
+    )
+
+    assert turno.estado.paso is Paso.QUE_COMIDO
+    assert turno.texto_a_decir == "¿Qué ha comido?"
+    assert [o.indicator_code for o in turno.observaciones] == ["comida_tomada"]
+
+
+def test_si_con_plato_de_varias_palabras_salta_la_pregunta() -> None:
+    turno = _avanzar(EstadoCheckin(Paso.COMIDA, 0), "sí, pollo con patatas")
+
+    assert turno.terminado
+    assert turno.observaciones[1] == Observacion(
+        "que_ha_comido", None, "pollo con patatas", "sí, pollo con patatas"
+    )
+
+
+def test_que_ha_comido_se_limpia_y_el_verbatim_no() -> None:
+    turno = _avanzar(EstadoCheckin(Paso.QUE_COMIDO, 0), "pues fabada fabada le digo")
+
+    assert turno.observaciones == (
+        Observacion("que_ha_comido", None, "fabada", "pues fabada fabada le digo"),
+    )
+
+
+def test_que_ha_comido_sin_contenido_guarda_el_texto_original() -> None:
+    turno = _avanzar(EstadoCheckin(Paso.QUE_COMIDO, 0), "pues sí, claro")
+
+    assert turno.observaciones == (
+        Observacion("que_ha_comido", None, "pues sí, claro", "pues sí, claro"),
+    )
 
 
 def test_sin_comida_salta_la_pregunta_de_que_ha_comido() -> None:

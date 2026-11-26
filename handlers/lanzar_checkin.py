@@ -16,9 +16,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from aws_lambda_powertools import Logger
+from aws_lambda_powertools.logging import utils as logging_utils
 
 from adapters.aurora_lanzador import AuroraLanzador
 from adapters.connect import ConnectAdapter
+from adapters.despertador import DespertadorLambda
 from core.errores import ErrorCallbot
 from core.lanzador import ServicioCheckin
 from handlers.config import lista_blanca_desde_entorno, llamadas_activas
@@ -26,6 +28,11 @@ from handlers.config import lista_blanca_desde_entorno, llamadas_activas
 __all__ = ["MARGEN_MS", "handler", "limpiar_cache"]
 
 logger = Logger(service="callbot")
+# El core y los adapters usan `logging` estándar: sus registros (como
+# `calentar_conversacion_ok`) salen por el mismo formato y nivel que el handler.
+logging_utils.copy_config_to_registered_loggers(
+    source_logger=logger, include={"core", "adapters"}
+)
 
 # Con menos de esto de tiempo restante no se empieza otra llamada: cada una son
 # tres accesos (reservar, Connect, guardar contacto) de hasta 10 s cada uno.
@@ -40,6 +47,7 @@ def _servicio() -> ServicioCheckin:
         repositorio=AuroraLanzador.desde_entorno(os.environ),
         canal=ConnectAdapter.desde_entorno(os.environ, lista_blanca),
         lista_blanca=lista_blanca,
+        despertador=DespertadorLambda.desde_entorno(os.environ),
     )
 
 
