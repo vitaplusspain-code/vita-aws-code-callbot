@@ -109,7 +109,7 @@ def test_el_mensaje_nombra_al_familiar_en_el_saludo_y_a_la_persona_en_el_detalle
     [
         ("sos", "botón de emergencia"),
         ("fall", "posible caída"),
-        (None, "alerta del reloj"),
+        (None, "ha enviado una alerta"),
     ],
 )
 def test_el_detalle_de_watch_alarm_depende_del_tipo_de_alerta(
