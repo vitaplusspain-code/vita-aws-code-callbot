@@ -1,0 +1,500 @@
+"""Lógica del frontal de demo: lanza los dos hitos y lee su estado.
+
+No importa Streamlit ni el código del callbot (en el contenedor solo está
+`demo/`), así que se prueba con `Stubber` y un HTTP falso. Todo el SQL va con
+parámetros de la Data API. Los errores que ve el usuario (`ErrorDemo`) no llevan
+ARN, claves ni mensajes de la base.
+
+Hito 1 (aviso urgente): crea una alerta nueva y llama a `POST {API}/avisos`.
+Hito 2 (llamada de compañía): pone la hora de llamada de la persona en «ahora»,
+deja a las demás personas de la demo en reposo, borra el check-in de hoy e
+invoca el lanzador.
+"""
+
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from datetime import time as hora_del_dia
+from typing import Any
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import boto3
+from botocore.config import Config as ConfigBoto
+from botocore.exceptions import BotoCoreError, ClientError
+from personas import PERSONAS, Persona
+
+__all__ = [
+    "Config",
+    "ConfigIncompleta",
+    "Demo",
+    "ErrorDemo",
+    "EstadoLlamada",
+    "ResultadoAviso",
+    "ResultadoCompania",
+    "cargar_config",
+    "crear_demo",
+]
+
+VARIABLES_OBLIGATORIAS = (
+    "CALLBOT_API_URL",
+    "CALLBOT_API_KEY",
+    "DB_CLUSTER_ARN",
+    "DB_SECRET_ARN",
+    "DB_NAME",
+    "LANZADOR_FUNCION",
+    "AWS_REGION",
+    "AWS_PROFILE",
+)
+
+TIPOS_ALERTA = ("sos", "fall")
+ZONA_MADRID = ZoneInfo("Europe/Madrid")
+# Misma franja que `core.lanzador` (un test lo comprueba): fuera de ella el
+# lanzador no llama a nadie.
+HORA_MINIMA = hora_del_dia(9, 0)
+HORA_MAXIMA = hora_del_dia(20, 45)
+# Hora de llamada de las personas de la demo que no se han elegido: fuera de la
+# franja, así que el lanzador no las llama.
+HORA_REPOSO = "03:00"
+TIMEOUT_HTTP = 10.0
+ESPERAS_BASE_DESPIERTA = (5.0, 10.0, 15.0)
+_HTTPS = re.compile(r"^https://[^\s/]+")
+
+_SQL_ALERTA = (
+    "INSERT INTO callbot.callbot_open_alert "
+    "(id, person_id, rule_id, severity, opened_at, explanation, detail) "
+    "VALUES (CAST(:id AS uuid), CAST(:person_id AS uuid), 'watch_alarm', "
+    "'critical', now(), CAST(:explanation AS jsonb), CAST(:detail AS jsonb))"
+)
+# La hora sale de la base (no del portátil), un minuto antes para absorber el
+# desfase; `GREATEST` evita caer por debajo de las 09:00 (el lanzador la descarta).
+_SQL_PERFIL_ELEGIDA = (
+    "UPDATE callbot.callbot_profile SET call_time = GREATEST("
+    "CAST(date_trunc('minute', now() AT TIME ZONE 'Europe/Madrid') "
+    "- interval '1 minute' AS time), TIME '09:00'), "
+    "call_days = NULL, active = true, updated_at = now() "
+    "WHERE person_id = CAST(:person_id AS uuid)"
+)
+_SQL_REPOSO_ELEGIDA = (
+    "UPDATE callbot.callbot_profile SET call_time = CAST(:reposo AS time), "
+    "updated_at = now() WHERE person_id = CAST(:person_id AS uuid)"
+)
+_HOY_MADRID = (
+    "CAST(requested_at AT TIME ZONE 'Europe/Madrid' AS date) = "
+    "CAST(now() AT TIME ZONE 'Europe/Madrid' AS date)"
+)
+_CHECKINS_DE_HOY = (
+    "SELECT id FROM callbot.callbot_call WHERE purpose = 'checkin' "
+    f"AND {_HOY_MADRID} AND person_id = CAST(:person_id AS uuid)"
+)
+# Igual que `reiniciar-checkin-prueba.sql`: primero lo que cuelga de la llamada.
+_SQL_BORRAR_CHECKIN = (
+    *(
+        f"DELETE FROM callbot.{tabla} WHERE call_id IN ({_CHECKINS_DE_HOY})"
+        for tabla in ("callbot_observation", "callbot_risk_signal", "callbot_checkin")
+    ),
+    "DELETE FROM callbot.callbot_call WHERE purpose = 'checkin' "
+    f"AND {_HOY_MADRID} AND person_id = CAST(:person_id AS uuid)",
+)
+_COLUMNAS_LLAMADA = (
+    "SELECT id, outcome, error_code, answered_at, ended_at, acknowledged_at "
+    "FROM callbot.callbot_call WHERE "
+)
+_SQL_LLAMADA_ALERTA = (
+    _COLUMNAS_LLAMADA
+    + "alert_id = CAST(:alert_id AS uuid) ORDER BY requested_at DESC LIMIT 1"
+)
+_SQL_LLAMADA_CHECKIN = (
+    _COLUMNAS_LLAMADA
+    + "purpose = 'checkin' AND person_id = CAST(:person_id AS uuid) "
+    + f"AND {_HOY_MADRID} ORDER BY requested_at DESC LIMIT 1"
+)
+_SQL_OBSERVACIONES = (
+    "SELECT indicator_code, value_code, value_number, value_text, verbatim "
+    "FROM callbot.callbot_observation WHERE call_id = CAST(:call_id AS uuid) "
+    "ORDER BY created_at"
+)
+_SQL_SENALES = (
+    "SELECT kind, verbatim, action_taken "
+    "FROM callbot.callbot_risk_signal WHERE call_id = CAST(:call_id AS uuid) "
+    "ORDER BY detected_at"
+)
+_SQL_RESUMEN = (
+    "SELECT summary FROM callbot.callbot_checkin WHERE call_id = CAST(:call_id AS uuid)"
+)
+
+_EXPLICACION = {
+    "sos": "El reloj ha enviado una alarma SOS (demo).",
+    "fall": "El reloj ha detectado una caída (demo).",
+}
+
+
+class ErrorDemo(Exception):  # noqa: N818
+    """Error que se puede enseñar tal cual: nunca lleva secretos ni ARN."""
+
+
+class ConfigIncompleta(ErrorDemo):
+    """Faltan variables de entorno al arrancar."""
+
+
+@dataclass(frozen=True)
+class Config:
+    """Configuración leída del entorno; los secretos no salen en `repr`."""
+
+    api_url: str = field(repr=False)
+    api_key: str = field(repr=False)
+    cluster_arn: str = field(repr=False)
+    secret_arn: str = field(repr=False)
+    db_name: str
+    lanzador: str
+    region: str
+    profile: str
+
+
+def cargar_config(entorno: Mapping[str, str]) -> Config:
+    """Lee la configuración; error claro si falta algo o la URL no es https."""
+    valores = {n: entorno.get(n, "").strip() for n in VARIABLES_OBLIGATORIAS}
+    faltan = [n for n, v in valores.items() if not v]
+    if faltan:
+        raise ConfigIncompleta(
+            "Faltan variables de entorno (revisa demo/.env.local): " + ", ".join(faltan)
+        )
+    if not _HTTPS.match(valores["CALLBOT_API_URL"]):
+        raise ConfigIncompleta("CALLBOT_API_URL debe empezar por https://")
+    return Config(
+        api_url=valores["CALLBOT_API_URL"].rstrip("/"),
+        api_key=valores["CALLBOT_API_KEY"],
+        cluster_arn=valores["DB_CLUSTER_ARN"],
+        secret_arn=valores["DB_SECRET_ARN"],
+        db_name=valores["DB_NAME"],
+        lanzador=valores["LANZADOR_FUNCION"],
+        region=valores["AWS_REGION"],
+        profile=valores["AWS_PROFILE"],
+    )
+
+
+@dataclass(frozen=True)
+class ResultadoAviso:
+    """Resultado del hito 1: la alerta creada y la respuesta de la API."""
+
+    alert_id: str
+    estado_http: int
+
+
+@dataclass(frozen=True)
+class ResultadoCompania:
+    """Resultado del hito 2; `lanzada` es False si no se pudo empezar."""
+
+    lanzada: bool
+    mensaje: str
+    fuera_de_franja: bool = False
+
+
+@dataclass(frozen=True)
+class EstadoLlamada:
+    """Última llamada de una persona o alerta, lista para enseñar."""
+
+    call_id: str
+    fase: str  # marcando | en_curso | terminada | sin_respuesta | fallida
+    reconocida: bool
+    duracion_s: int | None
+    codigo_error: str | None
+
+
+def _fase(fila: Mapping[str, Any]) -> str:
+    """Traduce las columnas de `callbot_call` a una fase legible."""
+    resultado = fila.get("outcome")
+    if resultado == "failed" or fila.get("error_code"):
+        return "fallida"
+    if resultado in ("no_answer", "busy"):
+        return "sin_respuesta"
+    if resultado == "answered" or fila.get("ended_at"):
+        return "terminada"
+    return "en_curso" if fila.get("answered_at") else "marcando"
+
+
+def _segundos(inicio: object, fin: object) -> int | None:
+    """Segundos entre dos marcas de la Data API (`AAAA-MM-DD HH:MM:SS[.ffff]`)."""
+    if not isinstance(inicio, str) or not isinstance(fin, str):
+        return None
+    try:
+        delta = datetime.fromisoformat(fin) - datetime.fromisoformat(inicio)
+    except ValueError:
+        return None
+    return max(0, int(delta.total_seconds()))
+
+
+def _ahora_madrid() -> datetime:
+    return datetime.now(ZONA_MADRID)
+
+
+def _param(nombre: str, valor: str, *, uuid: bool = False) -> dict[str, Any]:
+    parametro: dict[str, Any] = {"name": nombre, "value": {"stringValue": valor}}
+    if uuid:
+        parametro["typeHint"] = "UUID"
+    return parametro
+
+
+def _codigo(error: ClientError | BotoCoreError) -> str:
+    if isinstance(error, ClientError):
+        return str(error.response.get("Error", {}).get("Code", "ClientError"))
+    return type(error).__name__
+
+
+def _traducir_error(error: ClientError | BotoCoreError) -> ErrorDemo:
+    """Mensaje seguro: solo el código del error, sin ARN ni texto de AWS."""
+    codigo = _codigo(error)
+    if "Token" in codigo or "SSO" in codigo or codigo == "UnrecognizedClientException":
+        return ErrorDemo(
+            "La sesión de AWS ha caducado: ejecuta `aws sso login` en tu "
+            "ordenador y vuelve a probar."
+        )
+    if codigo == "AccessDeniedException":
+        return ErrorDemo("AWS ha denegado el permiso necesario (AccessDenied).")
+    return ErrorDemo(f"Ha fallado una llamada a AWS (código {codigo}).")
+
+
+def _interpretar_resumen(resumen: object) -> ResultadoCompania:
+    """Convierte el resumen del lanzador (solo contadores) en un mensaje."""
+    if not isinstance(resumen, dict):
+        raise ErrorDemo("El lanzador devolvió una respuesta inesperada.")
+    if resumen.get("estado") == "desactivado":
+        return ResultadoCompania(
+            False, "Las llamadas están desactivadas (LLAMADAS_ACTIVAS=false)."
+        )
+    if resumen.get("llamadas") or resumen.get("llamadas_sin_registro"):
+        return ResultadoCompania(True, "Llamada lanzada: el teléfono va a sonar.")
+    if resumen.get("fallos") or resumen.get("fallos_sin_registro"):
+        return ResultadoCompania(False, "Amazon Connect no pudo iniciar la llamada.")
+    if resumen.get("fuera_lista_blanca"):
+        return ResultadoCompania(
+            False, "El móvil no está en la lista blanca (ListaBlanca) del despliegue."
+        )
+    if resumen.get("ya_reservadas"):
+        return ResultadoCompania(False, "Ya había una llamada de hoy reservada.")
+    return ResultadoCompania(
+        False,
+        "El lanzador no encontró a nadie a quien llamar: revisa que la persona "
+        "esté cargada, activa y con el consentimiento de llamadas.",
+    )
+
+
+class Demo:
+    """Acciones y lecturas de la demo contra el AWS real (o contra dobles)."""
+
+    def __init__(
+        self,
+        config: Config,
+        rds: Any,
+        lambda_: Any,
+        *,
+        abrir_url: Callable[..., Any] = urllib.request.urlopen,
+        ahora: Callable[[], datetime] = _ahora_madrid,
+        esperar: Callable[[float], None] = time.sleep,
+        nuevo_id: Callable[[], str] | None = None,
+    ) -> None:
+        """Guarda los clientes y los relojes (inyectables para los tests)."""
+        self._config = config
+        self._rds = rds
+        self._lambda = lambda_
+        self._abrir_url = abrir_url
+        self._ahora = ahora
+        self._esperar = esperar
+        self._nuevo_id = nuevo_id or (lambda: str(uuid4()))
+
+    # -- Base de datos -----------------------------------------------------
+
+    def _sql(self, sql: str, parametros: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Ejecuta una sentencia parametrizada; devuelve las filas como dicts."""
+        esperas = iter(ESPERAS_BASE_DESPIERTA)
+        while True:
+            try:
+                respuesta = self._rds.execute_statement(
+                    resourceArn=self._config.cluster_arn,
+                    secretArn=self._config.secret_arn,
+                    database=self._config.db_name,
+                    sql=sql,
+                    parameters=parametros,
+                    formatRecordsAs="JSON",
+                )
+                break
+            except (ClientError, BotoCoreError) as error:
+                espera = next(esperas, None)
+                if _codigo(error) != "DatabaseResumingException" or espera is None:
+                    raise _traducir_error(error) from None
+                self._esperar(espera)
+        crudo = respuesta.get("formattedRecords")
+        try:
+            filas = json.loads(crudo) if isinstance(crudo, str) else []
+        except ValueError:
+            raise ErrorDemo("La base devolvió una respuesta ilegible.") from None
+        return [f for f in filas if isinstance(f, dict)]
+
+    # -- Hito 1 ------------------------------------------------------------
+
+    def avisar_urgente(self, persona: Persona, tipo: str) -> ResultadoAviso:
+        """Crea una alerta nueva (`sos` o `fall`) y pide el aviso a la API."""
+        if tipo not in TIPOS_ALERTA:
+            raise ErrorDemo("Tipo de alerta no válido.")
+        alert_id = self._nuevo_id()
+        self._sql(
+            _SQL_ALERTA,
+            [
+                _param("id", alert_id, uuid=True),
+                _param("person_id", persona.mayor_id, uuid=True),
+                _param("explanation", json.dumps({"reason": _EXPLICACION[tipo]})),
+                _param("detail", json.dumps({"kind": tipo})),
+            ],
+        )
+        return ResultadoAviso(alert_id, self._post_aviso(alert_id))
+
+    def _post_aviso(self, alert_id: str) -> int:
+        """`POST {API}/avisos`; devuelve el estado HTTP (202 si se aceptó)."""
+        peticion = urllib.request.Request(
+            f"{self._config.api_url}/avisos",
+            data=json.dumps({"alert_id": alert_id}).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": self._config.api_key,
+            },
+            method="POST",
+        )
+        try:
+            with self._abrir_url(peticion, timeout=TIMEOUT_HTTP) as respuesta:
+                estado = int(respuesta.status)
+        except urllib.error.HTTPError as error:
+            estado = error.code
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise ErrorDemo("No se pudo contactar con la API de avisos.") from None
+        if estado == 403:
+            raise ErrorDemo("La API ha rechazado la clave (403): revisa la clave.")
+        if estado == 429:
+            raise ErrorDemo("La API pide esperar un poco (429): vuelve a probar.")
+        if not 200 <= estado < 300:
+            raise ErrorDemo(f"La API ha respondido con un error (HTTP {estado}).")
+        return estado
+
+    # -- Hito 2 ------------------------------------------------------------
+
+    def llamar_compania(self, persona: Persona) -> ResultadoCompania:
+        """Prepara la hora y el check-in de hoy e invoca el lanzador."""
+        ahora = self._ahora().astimezone(ZONA_MADRID)
+        minuto = ahora.time().replace(second=0, microsecond=0)
+        if not HORA_MINIMA <= minuto <= HORA_MAXIMA:
+            return ResultadoCompania(
+                False,
+                "Fuera de franja: solo se llama de 09:00 a 20:45 (hora de Madrid). "
+                "Prueba dentro de ese horario.",
+                fuera_de_franja=True,
+            )
+        actual = self.estado_llamada(persona)
+        if actual is not None and actual.fase in ("marcando", "en_curso"):
+            return ResultadoCompania(
+                False,
+                "Ya hay una llamada en marcha con esta persona: espera a que acabe.",
+            )
+        elegida = _param("person_id", persona.mayor_id, uuid=True)
+        try:
+            self._sql(_SQL_PERFIL_ELEGIDA, [elegida])
+            self._dejar_en_reposo(persona)
+            for sql in _SQL_BORRAR_CHECKIN:
+                self._sql(sql, [elegida])
+            return self._invocar_lanzador()
+        finally:
+            self._devolver_a_reposo(elegida)
+
+    def _devolver_a_reposo(self, elegida: dict[str, Any]) -> None:
+        """Deja la hora de la elegida fuera de la franja; no tapa el error previo."""
+        try:
+            self._sql(_SQL_REPOSO_ELEGIDA, [_param("reposo", HORA_REPOSO), elegida])
+        except ErrorDemo:
+            pass
+
+    def _dejar_en_reposo(self, elegida: Persona) -> None:
+        """Saca de la ventana a las demás personas de la demo."""
+        otras = [p for p in PERSONAS if p.mayor_id != elegida.mayor_id]
+        if not otras:
+            return
+        marcas = ", ".join(f"CAST(:o{i} AS uuid)" for i in range(len(otras)))
+        sql = (
+            "UPDATE callbot.callbot_profile SET call_time = CAST(:reposo AS time), "
+            f"updated_at = now() WHERE person_id IN ({marcas})"
+        )
+        parametros = [_param("reposo", HORA_REPOSO)]
+        parametros += [
+            _param(f"o{i}", p.mayor_id, uuid=True) for i, p in enumerate(otras)
+        ]
+        self._sql(sql, parametros)
+
+    def _invocar_lanzador(self) -> ResultadoCompania:
+        """Invoca la Lambda del lanzador y traduce su resumen."""
+        try:
+            respuesta = self._lambda.invoke(
+                FunctionName=self._config.lanzador,
+                InvocationType="RequestResponse",
+                Payload=json.dumps({"origen": "demo-frontal"}).encode(),
+            )
+            cuerpo = respuesta["Payload"].read()
+        except (ClientError, BotoCoreError) as error:
+            raise _traducir_error(error) from None
+        if respuesta.get("FunctionError"):
+            raise ErrorDemo("El lanzador ha fallado: mira sus logs en CloudWatch.")
+        try:
+            resumen = json.loads(cuerpo)
+        except ValueError:
+            raise ErrorDemo("El lanzador devolvió una respuesta ilegible.") from None
+        return _interpretar_resumen(resumen)
+
+    # -- Estado ------------------------------------------------------------
+
+    def estado_llamada(
+        self, persona: Persona, *, alert_id: str | None = None
+    ) -> EstadoLlamada | None:
+        """Última llamada del aviso (con `alert_id`) o del check-in de hoy."""
+        if alert_id is not None:
+            filas = self._sql(
+                _SQL_LLAMADA_ALERTA, [_param("alert_id", alert_id, uuid=True)]
+            )
+        else:
+            filas = self._sql(
+                _SQL_LLAMADA_CHECKIN, [_param("person_id", persona.mayor_id, uuid=True)]
+            )
+        if not filas:
+            return None
+        fila = filas[0]
+        return EstadoLlamada(
+            call_id=str(fila.get("id", "")),
+            fase=_fase(fila),
+            reconocida=bool(fila.get("acknowledged_at")),
+            duracion_s=_segundos(fila.get("answered_at"), fila.get("ended_at")),
+            codigo_error=fila.get("error_code"),
+        )
+
+    def observaciones(self, call_id: str) -> list[dict[str, Any]]:
+        """Observaciones guardadas en la llamada (indicador y valor)."""
+        return self._sql(_SQL_OBSERVACIONES, [_param("call_id", call_id, uuid=True)])
+
+    def senales_de_riesgo(self, call_id: str) -> list[dict[str, Any]]:
+        """Señales de riesgo detectadas en la llamada."""
+        return self._sql(_SQL_SENALES, [_param("call_id", call_id, uuid=True)])
+
+    def resumen(self, call_id: str) -> str | None:
+        """Resumen de la conversación, si ya se guardó."""
+        filas = self._sql(_SQL_RESUMEN, [_param("call_id", call_id, uuid=True)])
+        return filas[0].get("summary") if filas else None
+
+
+def crear_demo(config: Config) -> Demo:
+    """Crea los clientes reales de AWS con el perfil SSO configurado."""
+    sesion = boto3.Session(profile_name=config.profile, region_name=config.region)
+    # Sin reintentos en la invocación: reintentar podría llamar dos veces.
+    lambda_ = sesion.client(
+        "lambda",
+        config=ConfigBoto(read_timeout=130, retries={"max_attempts": 0}),
+    )
+    return Demo(config, sesion.client("rds-data"), lambda_)
