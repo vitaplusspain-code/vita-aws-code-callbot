@@ -43,7 +43,7 @@ JSON con exactamente estos dos campos (cualquier otro campo se rechaza). Tamaño
 | `sin_actividad_hoy` | Hoy no se ha detectado actividad en casa de su familiar {persona}. |
 | `sueno_irregular` | Hemos observado que su familiar {persona} ha dormido de forma irregular las últimas noches. |
 
-Todos los mensajes se presentan como un asistente virtual de VitaPlus, no dan consejos médicos, recomiendan hablar con la persona y recuerdan llamar al 112 ante una urgencia. El familiar puede pulsar 1 para repetir el mensaje.
+Todos los mensajes se presentan como VITA, la asistente de inteligencia artificial de VitaPlus, no dan consejos médicos, recomiendan hablar con la persona y recuerdan llamar al 112 ante una urgencia. El familiar puede pulsar 1 para repetir el mensaje.
 
 ## Respuestas
 
