@@ -102,7 +102,15 @@ PARAMS_NOMBRE = [param_uuid("person_id", PERSON_ID)]
 PARAMS_INTENTOS = [
     param_uuid("alert_id", ALERT_ID),
     param_uuid("contact_id", CONTACTO_ID),
+    {"name": "caducidad", "value": {"longValue": 60}},
 ]
+PARAMS_RETOMAR = [
+    param_texto("nivel", "family_urgent"),
+    param_uuid("call_id", CALL_ID),
+    {"name": "caducidad", "value": {"longValue": 60}},
+]
+PARAMS_AVISO_SALIDO = [param_uuid("call_id", CALL_ID)]
+PARAMS_EDAD = [param_uuid("call_id", CALL_ID)]
 PARAMS_RESERVA = [
     param_uuid("call_id", NUEVO_ID),
     param_uuid("person_id", PERSON_ID),
@@ -122,6 +130,9 @@ TODOS_LOS_SQL = [
     modulo.SQL_NOMBRE_PERSONA,
     modulo.SQL_INTENTOS_AVISO,
     modulo.SQL_RESERVAR_AVISO,
+    modulo.SQL_RETOMAR,
+    modulo.SQL_AVISO_SALIDO,
+    modulo.SQL_EDAD_RECLAMACION,
 ]
 
 
@@ -190,6 +201,51 @@ def test_la_reserva_enlaza_con_la_llamada_de_origen_y_respeta_el_indice() -> Non
     assert "'alert_notice'" in sql
     assert "ON CONFLICT (alert_id, alert_contact_id, attempt)" in sql
     assert "WHERE purpose = 'alert_notice' DO NOTHING" in sql
+
+
+def test_la_retoma_es_atomica_solo_si_caduca_y_con_las_mismas_condiciones() -> None:
+    sql = modulo.SQL_RETOMAR
+
+    assert sql.startswith("UPDATE callbot.callbot_call SET escalated_at = now()")
+    assert "escalation = :nivel" in sql
+    assert "id = :call_id" in sql
+    assert "escalated_at < now() - make_interval(secs => " in sql
+    assert "CAST(:caducidad AS double precision)" in sql
+    assert "RETURNING alert_id, person_id, alert_rule_id, alert_severity" in sql
+    assert "'protocol_fall'" in sql
+    assert "'checkin'" not in sql
+    assert "error_code IS DISTINCT FROM 'inactividad_nocturna'" in sql
+
+
+def test_el_aviso_salido_exige_hijo_con_contacto_y_sin_fallo() -> None:
+    sql = modulo.SQL_AVISO_SALIDO
+
+    assert "parent_call_id = :call_id" in sql
+    assert "purpose = 'alert_notice'" in sql
+    assert "connect_contact_id IS NOT NULL" in sql
+    assert "outcome IS DISTINCT FROM 'failed'" in sql
+    assert "UPDATE" not in sql
+
+
+def test_la_edad_de_la_reclamacion_excluye_la_inactividad_nocturna() -> None:
+    sql = modulo.SQL_EDAD_RECLAMACION
+
+    assert "error_code IS DISTINCT FROM 'inactividad_nocturna'" in sql
+    assert "'protocol_fall'" in sql
+    assert "id = :call_id" in sql
+    assert "UPDATE" not in sql
+
+
+def test_la_reserva_huerfana_vieja_cuenta_como_fallida_en_el_recuento() -> None:
+    sql = modulo.SQL_INTENTOS_AVISO
+
+    assert "outcome = 'failed'" in sql
+    assert "outcome IS NULL AND connect_contact_id IS NULL" in sql
+    assert "requested_at < now() - make_interval(secs => " in sql
+    assert "CAST(:caducidad AS double precision)" in sql
+    # El total y el último intento siguen contando todas las filas (tope de 3).
+    assert "count(*) AS total" in sql
+    assert "COALESCE(max(attempt), 0) AS ultimo" in sql
 
 
 # --- Reclamar ------------------------------------------------------------------
@@ -275,6 +331,121 @@ def test_liberar_exige_exactamente_una_fila(filas: int) -> None:
 
         with pytest.raises(ErrorBaseDatos):
             _adaptador(cliente).liberar(CALL_ID)
+
+
+# --- Retomar, aviso salido y edad ---------------------------------------------------
+
+
+def test_retoma_la_reclamacion_caducada_y_devuelve_la_alerta() -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(stubber, modulo.SQL_RETOMAR, PARAMS_RETOMAR, [FILA_RECLAMACION])
+
+        reclamacion = _adaptador(cliente).retomar(CALL_ID, "family_urgent", 60)
+
+        stubber.assert_no_pending_responses()
+    assert reclamacion == Reclamacion(ALERT_ID, PERSON_ID, "fall_confirmed", "critical")
+
+
+def test_si_otro_la_retomo_o_no_caduco_no_devuelve_nada() -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(stubber, modulo.SQL_RETOMAR, PARAMS_RETOMAR, [])
+
+        assert _adaptador(cliente).retomar(CALL_ID, "family_urgent", 60) is None
+
+
+@pytest.mark.parametrize("nivel", ["none", "", "FAMILY"])
+def test_retomar_rechaza_un_nivel_no_valido_sin_tocar_la_base(nivel: str) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        with pytest.raises(DatosInvalidos):
+            _adaptador(cliente).retomar(CALL_ID, nivel, 60)
+
+        stubber.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize("caducidad", [0, -1])
+def test_retomar_rechaza_una_caducidad_no_positiva(caducidad: int) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        with pytest.raises(DatosInvalidos):
+            _adaptador(cliente).retomar(CALL_ID, "family", caducidad)
+
+        stubber.assert_no_pending_responses()
+
+
+def test_retomar_con_filas_de_mas_es_datos_invalidos() -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(
+            stubber,
+            modulo.SQL_RETOMAR,
+            PARAMS_RETOMAR,
+            [FILA_RECLAMACION, FILA_RECLAMACION],
+        )
+
+        with pytest.raises(DatosInvalidos):
+            _adaptador(cliente).retomar(CALL_ID, "family_urgent", 60)
+
+
+@pytest.mark.parametrize("esperado", [True, False])
+def test_lee_si_el_aviso_ya_salio(esperado: bool) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(
+            stubber,
+            modulo.SQL_AVISO_SALIDO,
+            PARAMS_AVISO_SALIDO,
+            [{"salido": esperado}],
+        )
+
+        assert _adaptador(cliente).aviso_salido(CALL_ID) is esperado
+
+
+@pytest.mark.parametrize(
+    "filas", [[], [{"salido": 1}], [{"salido": True}] * 2, [{"otro": True}]]
+)
+def test_un_aviso_salido_raro_es_datos_invalidos(filas: list[dict[str, Any]]) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(stubber, modulo.SQL_AVISO_SALIDO, PARAMS_AVISO_SALIDO, filas)
+
+        with pytest.raises(DatosInvalidos):
+            _adaptador(cliente).aviso_salido(CALL_ID)
+
+
+@pytest.mark.parametrize(
+    ("filas", "esperado"),
+    [([{"segundos": 12.5}], 12.5), ([{"segundos": 0}], 0.0), ([], None)],
+)
+def test_lee_los_segundos_de_la_reclamacion(
+    filas: list[dict[str, Any]], esperado: float | None
+) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(stubber, modulo.SQL_EDAD_RECLAMACION, PARAMS_EDAD, filas)
+
+        assert _adaptador(cliente).segundos_reclamada(CALL_ID) == esperado
+
+
+@pytest.mark.parametrize(
+    "filas",
+    [
+        [{"segundos": -1}],
+        [{"segundos": "5"}],
+        [{"segundos": True}],
+        [{"segundos": None}],
+        [{"segundos": 1}, {"segundos": 2}],
+    ],
+)
+def test_unos_segundos_raros_son_datos_invalidos(filas: list[dict[str, Any]]) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(stubber, modulo.SQL_EDAD_RECLAMACION, PARAMS_EDAD, filas)
+
+        with pytest.raises(DatosInvalidos):
+            _adaptador(cliente).segundos_reclamada(CALL_ID)
 
 
 # --- Nombre ----------------------------------------------------------------------

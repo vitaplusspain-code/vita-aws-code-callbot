@@ -6,6 +6,12 @@ llamada lanzada por API (`StartOutboundVoiceContact`) el evento solo trae
 (`disconnectReason`) la doc de AWS lo da para campañas, así que aquí es opcional:
 si viene se usa, y si no manda la marca de conexión. Ver
 `docs/llamada-no-contestada.md`. Este módulo no importa AWS.
+
+En una llamada de protocolo, E2 (este módulo) recoge lo que el turno final (E1)
+no hizo: sin salida guardada escala como urgente («no responde»); con salida,
+escala solo si el catálogo (`core/protocolos/`) lo pide para esa salida, con su
+nivel y su texto. Si E1 ya escaló, la reclamación atómica del escalador evita
+el doble aviso.
 """
 
 import logging
@@ -16,6 +22,8 @@ from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 
 from core.errores import EventoInvalido, PropositoDesconocido
+from core.protocolos.catalogo import PROTOCOLOS
+from core.protocolos.modelo import Escalado
 from core.tipos import PATRON_UUID
 
 __all__ = [
@@ -132,7 +140,9 @@ class Escalada:
     `codigo_salida` el código de salida que corresponde (`no_response` aquí).
     `codigo_texto_familiar` es la clave del texto para el familiar que trae la
     `Salida` del motor (el bloque de la conversación la rellena); sin ella, el
-    escalador la deriva del propósito y de `codigo_salida`.
+    escalador la deriva del propósito y de `codigo_salida`. `desde_fin_llamada`
+    lo pone E2: si la reclamación ya existe y el aviso no salió, el escalador
+    espera (reintento de Lambda) o la retoma si caducó; E1 nunca lo pone.
     """
 
     call_id: str
@@ -142,6 +152,7 @@ class Escalada:
     nivel: NivelEscalado = NivelEscalado.FAMILY
     codigo_salida: str | None = None
     codigo_texto_familiar: str | None = None
+    desde_fin_llamada: bool = False
 
 
 @runtime_checkable
@@ -245,18 +256,57 @@ def decidir_resultado(fin: FinContacto) -> Resultado:
     return Resultado.ANSWERED if fin.conectado else Resultado.NO_ANSWER
 
 
-def _nivel_de_escalado(
+@dataclass(frozen=True)
+class _Decision:
+    """Cómo escalar: nivel, código de salida y clave del texto del familiar."""
+
+    nivel: NivelEscalado
+    codigo_salida: str
+    codigo_texto_familiar: str | None = None
+
+
+_SIN_RESPUESTA_URGENTE = _Decision(NivelEscalado.FAMILY_URGENT, CODIGO_SIN_RESPUESTA)
+_NIVELES = {
+    Escalado.FAMILY: NivelEscalado.FAMILY,
+    Escalado.FAMILY_URGENT: NivelEscalado.FAMILY_URGENT,
+}
+
+
+def _decision_de_protocolo(cierre: CierreLlamada) -> _Decision | None:
+    """Decisión de una llamada de protocolo según su salida guardada.
+
+    Sin salida no hubo conversación: «no responde» es urgente. Con salida se
+    lee del catálogo (E1 pudo fallar o diferirse, así que aquí no se supone que
+    ya escaló). Una salida que el catálogo no conoce es un dato raro: se escala
+    como urgente sin reflejar el código en el log.
+    """
+    if cierre.protocol_exit is None:
+        return _SIN_RESPUESTA_URGENTE
+    protocolo = PROTOCOLOS.get(cierre.proposito)
+    if protocolo is None or not protocolo.tiene_salida(cierre.protocol_exit):
+        logger.warning(
+            "fin_llamada_salida_desconocida", extra={"proposito": cierre.proposito}
+        )
+        return _SIN_RESPUESTA_URGENTE
+    salida = protocolo.salida(cierre.protocol_exit)
+    if salida.escalado is Escalado.NONE:
+        return None
+    return _Decision(
+        _NIVELES[salida.escalado], salida.codigo, salida.codigo_texto_familiar
+    )
+
+
+def _decision_de_escalado(
     resultado: Resultado, cierre: CierreLlamada
-) -> NivelEscalado | None:
-    """Nivel con el que escalar, o `None` si no hace falta."""
+) -> _Decision | None:
+    """Cómo escalar, o `None` si no hace falta."""
     if cierre.proposito in PROPOSITOS_PROTOCOLO:
-        # Sin salida del protocolo no hubo conversación: «no responde» es urgente.
-        return NivelEscalado.FAMILY_URGENT if cierre.protocol_exit is None else None
+        return _decision_de_protocolo(cierre)
     if resultado is not Resultado.ANSWERED:
-        return NivelEscalado.FAMILY
+        return _Decision(NivelEscalado.FAMILY, CODIGO_SIN_RESPUESTA)
     # Contestó pero nunca habló. Solo el check-in marca `answered_at`.
     if cierre.proposito == _PROPOSITO_CHECKIN and cierre.sin_conversacion:
-        return NivelEscalado.FAMILY
+        return _Decision(NivelEscalado.FAMILY, CODIGO_SIN_RESPUESTA)
     return None
 
 
@@ -300,8 +350,8 @@ class ServicioFinLlamada:
         return estado
 
     def _escalar(self, resultado: Resultado, cierre: CierreLlamada) -> None:
-        nivel = _nivel_de_escalado(resultado, cierre)
-        if nivel is None:
+        decision = _decision_de_escalado(resultado, cierre)
+        if decision is None:
             return
         self._escalador.escalar(
             Escalada(
@@ -309,7 +359,9 @@ class ServicioFinLlamada:
                 cierre.proposito,
                 resultado,
                 cierre.sin_conversacion,
-                nivel=nivel,
-                codigo_salida=CODIGO_SIN_RESPUESTA,
+                nivel=decision.nivel,
+                codigo_salida=decision.codigo_salida,
+                codigo_texto_familiar=decision.codigo_texto_familiar,
+                desde_fin_llamada=True,
             )
         )

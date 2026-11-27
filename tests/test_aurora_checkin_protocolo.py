@@ -72,7 +72,6 @@ def _params_salida(codigo: str) -> list[dict[str, Any]]:
     return [
         *PARAMS_CALL,
         param_texto("protocol_exit", salida.codigo),
-        param_texto("escalation", salida.escalado.value),
         _bool("human_validation_required", salida.validacion_humana),
         _bool("emergency_recommended", salida.emergencias_si_procede),
     ]
@@ -156,13 +155,13 @@ def test_sql_salida_actualiza_solo_las_columnas_de_la_salida() -> None:
 
     for columna in (
         "protocol_exit = :protocol_exit",
-        "escalation = :escalation",
         "human_validation_required = :human_validation_required",
         "emergency_recommended = :emergency_recommended",
     ):
         assert columna in sql
     assert ":call_id" in sql
     assert "escalated_at" not in sql  # la reclamación es del escalador
+    assert "escalation" not in sql  # también la escribe solo la reclamación
     assert "{" not in sql
 
 
@@ -235,7 +234,7 @@ def test_salida_con_validacion_humana_marca_las_dos_banderas() -> None:
 
     assert _bool("human_validation_required", True) in params
     assert _bool("emergency_recommended", True) in params
-    assert param_texto("escalation", "family_urgent") in params
+    assert not any(p["name"] == "escalation" for p in params)
 
 
 def test_riesgo_absorbido_con_conversacion_en_marcha_se_guarda_como_noted() -> None:
@@ -311,3 +310,59 @@ def test_salida_en_llamada_ajena_lanza_y_no_cierra() -> None:
             )
 
         stubber.assert_no_pending_responses()
+
+
+def _columnas_del_set(sql: str) -> set[str]:
+    """Columnas que escribe un `UPDATE ... SET a = :x, b = :y WHERE ...`."""
+    asignaciones = sql.split(" SET ", 1)[1].split(" WHERE ", 1)[0]
+    return {parte.split("=")[0].strip() for parte in asignaciones.split(", ")}
+
+
+def _cumple_check_escalated_at(fila: dict[str, Any]) -> bool:
+    """`callbot_call_escalated_at_check` de la migración 0015."""
+    return (
+        fila["escalation"] is None
+        or fila["escalation"] == "none"
+        or fila["escalated_at"] is not None
+    )
+
+
+def test_la_salida_no_escribe_escalation_ni_escalated_at() -> None:
+    columnas = _columnas_del_set(modulo.SQL_SALIDA)
+
+    assert columnas == {
+        "protocol_exit",
+        "human_validation_required",
+        "emergency_recommended",
+    }
+
+
+@pytest.mark.parametrize(
+    ("proposito", "codigo"),
+    [
+        (proposito, salida.codigo)
+        for proposito, protocolo in PROTOCOLOS.items()
+        for salida in protocolo.salidas
+    ],
+)
+def test_guardar_la_salida_no_viola_el_check_de_escalated_at(
+    proposito: str, codigo: str
+) -> None:
+    """Toda salida del catálogo (también las que escalan) deja la fila válida."""
+    salida = PROTOCOLOS[proposito].salida(codigo)
+    capturado: list[list[dict[str, Any]]] = []
+    adaptador = AuroraCheckin.__new__(AuroraCheckin)
+    adaptador._escribir = lambda sql, params: (  # type: ignore[method-assign]
+        capturado.append(params) or 1
+    )
+
+    adaptador._guardar_salida(PARAMS_CALL, salida)
+
+    nombres = {p["name"] for p in capturado[0]}
+    assert "escalation" not in nombres
+    # La fila parte sin reclamar (escalation y escalated_at NULL) y solo cambia
+    # lo que dice el SET: nunca estas dos columnas.
+    fila: dict[str, Any] = {"escalation": None, "escalated_at": None}
+    for columna in _columnas_del_set(modulo.SQL_SALIDA) & set(fila):
+        fila[columna] = "family_urgent"
+    assert _cumple_check_escalated_at(fila)

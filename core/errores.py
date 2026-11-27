@@ -73,6 +73,15 @@ class ErrorConfiguracion(ErrorCallbot):
     codigo = "error_configuracion"
 
 
+class EscaladoEnCurso(ErrorCallbot):
+    """Otro disparador tiene el escalado en marcha y el aviso aún no ha salido.
+
+    Es reintentable: E2 la deja salir para que Lambda reintente la invocación.
+    """
+
+    codigo = "escalado_en_curso"
+
+
 class LlamadasDesactivadas(ErrorCallbot):
     """Las llamadas están desactivadas por configuración (interruptor general)."""
 

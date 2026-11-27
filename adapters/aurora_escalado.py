@@ -3,7 +3,9 @@
 Hereda de `AuroraAdapter` lo que ya hace el aviso directo (consentimiento,
 contacto de prioridad 1, guardar el contacto y marcar el fallo) y añade la
 reclamación atómica del escalado, su compensación, el nombre de la persona, los
-intentos de aviso y la reserva con `parent_call_id`. Todo SQL va parametrizado
+intentos de aviso y la reserva con `parent_call_id`. Para E2 añade saber si
+el aviso ya salió, la edad de la reclamación y la retoma atómica de una
+reclamación huérfana. Todo SQL va parametrizado
 y en el esquema `callbot`; solo se escriben columnas con `UPDATE` concedido a
 `callbot` (ver `propuesta-vistas-y-permisos.sql`). En los logs no va nunca un
 identificador, un nombre ni un teléfono.
@@ -11,17 +13,28 @@ identificador, un nombre ni un teléfono.
 
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    model_validator,
+)
 
 from adapters.aurora import (
     ESQUEMA_CALLBOT,
     AuroraAdapter,
+    condicion_aviso_salido,
     param_texto,
     param_uuid,
     validar,
 )
 from core.errores import DatosInvalidos, ErrorBaseDatos
 from core.escalar import (
+    CADUCIDAD_RECLAMACION_S,
     IntentosAviso,
     Reclamacion,
     ReservaEscalado,
@@ -54,6 +67,29 @@ SQL_RECLAMAR = (
     f"AND error_code IS DISTINCT FROM '{CODIGO_INACTIVIDAD_NOCTURNA}' "
     "RETURNING alert_id, person_id, alert_rule_id, alert_severity"
 )
+# Retoma de una reclamación huérfana (solo E2): mismas condiciones que la
+# reclamación y además `escalated_at` anterior a la caducidad. Es un solo UPDATE,
+# así que si dos E2 coinciden solo una se la lleva. Sin `::`: la Data API los
+# leería como parámetros.
+SQL_RETOMAR = (
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET escalated_at = now(), escalation = :nivel "
+    f"WHERE id = :call_id AND purpose IN ({_PROTOCOLOS_SQL}) "
+    "AND escalated_at < now() - "
+    "make_interval(secs => CAST(:caducidad AS double precision)) "
+    f"AND error_code IS DISTINCT FROM '{CODIGO_INACTIVIDAD_NOCTURNA}' "
+    "RETURNING alert_id, person_id, alert_rule_id, alert_severity"
+)
+# ¿Salió ya el aviso hijo? (con contacto de Connect y sin `failed`).
+SQL_AVISO_SALIDO = f"SELECT EXISTS ({condicion_aviso_salido(':call_id')}) AS salido"
+# Segundos desde la reclamación (0 si está suelta). Sin fila: no se escala nunca.
+SQL_EDAD_RECLAMACION = (
+    "SELECT GREATEST(COALESCE(CAST(EXTRACT(EPOCH FROM (now() - escalated_at)) "
+    "AS double precision), 0), 0) AS segundos "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call "
+    f"WHERE id = :call_id AND purpose IN ({_PROTOCOLOS_SQL}) "
+    f"AND error_code IS DISTINCT FROM '{CODIGO_INACTIVIDAD_NOCTURNA}'"
+)
 # Compensación: solo si el aviso no salió. Deja la llamada como estaba.
 SQL_LIBERAR = (
     f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
@@ -67,7 +103,13 @@ SQL_NOMBRE_PERSONA = (
 )
 SQL_INTENTOS_AVISO = (
     "SELECT count(*) AS total, "
-    "count(*) FILTER (WHERE outcome = 'failed') AS fallidos, "
+    # Fallido: el que acabó `failed` o la reserva huérfana (la Lambda murió antes
+    # de llamar: sin contacto ni resultado y más vieja que la caducidad). Cuentan
+    # en el total y en el último intento, así que el tope de intentos se mantiene.
+    "count(*) FILTER (WHERE outcome = 'failed' "
+    "OR (outcome IS NULL AND connect_contact_id IS NULL "
+    "AND requested_at < now() - "
+    "make_interval(secs => CAST(:caducidad AS double precision)))) AS fallidos, "
     "COALESCE(max(attempt), 0) AS ultimo "
     f"FROM {ESQUEMA_CALLBOT}.callbot_call "
     "WHERE alert_id = :alert_id AND alert_contact_id = :contact_id "
@@ -96,6 +138,22 @@ class _FilaReclamacion(BaseModel):
     person_id: Uuid
     alert_rule_id: StrictStr | None
     alert_severity: StrictStr | None
+
+
+class _FilaSalido(BaseModel):
+    """Fila de `SQL_AVISO_SALIDO`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    salido: StrictBool
+
+
+class _FilaEdad(BaseModel):
+    """Fila de `SQL_EDAD_RECLAMACION`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    segundos: Annotated[StrictInt | StrictFloat, Field(ge=0)]
 
 
 class _FilaNombre(BaseModel):
@@ -139,6 +197,17 @@ def _una_fila(filas: list[dict[str, Any]]) -> dict[str, Any] | None:
     return filas[0]
 
 
+def _reclamacion(filas: list[dict[str, Any]]) -> Reclamacion | None:
+    """`Reclamacion` del `RETURNING` de un UPDATE; `None` si no tocó ninguna fila."""
+    fila = _una_fila(filas)
+    if fila is None:
+        return None
+    datos = validar(_FilaReclamacion, fila)
+    return Reclamacion(
+        datos.alert_id, datos.person_id, datos.alert_rule_id, datos.alert_severity
+    )
+
+
 class AuroraEscalado(AuroraAdapter):
     """Escalado en Aurora; reutiliza las lecturas del aviso directo."""
 
@@ -153,13 +222,36 @@ class AuroraEscalado(AuroraAdapter):
         filas = self._leer(
             SQL_RECLAMAR, [param_texto("nivel", nivel), param_uuid("call_id", call_id)]
         )
-        fila = _una_fila(filas)
+        return _reclamacion(filas)
+
+    def retomar(self, call_id: str, nivel: str, caducidad_s: int) -> Reclamacion | None:
+        """Retoma de forma atómica una reclamación de más de `caducidad_s`.
+
+        `None` si no caducó, no es elegible o ya la retomó otro. Un nivel o una
+        caducidad no válidos se rechazan antes de tocar la base.
+        """
+        if nivel not in _NIVELES or caducidad_s <= 0:
+            raise DatosInvalidos(_MENSAJE_NIVEL)
+        parametros = [
+            param_texto("nivel", nivel),
+            param_uuid("call_id", call_id),
+            _param_entero("caducidad", caducidad_s),
+        ]
+        return _reclamacion(self._leer(SQL_RETOMAR, parametros))
+
+    def aviso_salido(self, call_id: str) -> bool:
+        """Indica si ya hay un aviso hijo con contacto y sin `failed`."""
+        fila = _una_fila(self._leer(SQL_AVISO_SALIDO, [param_uuid("call_id", call_id)]))
         if fila is None:
-            return None
-        datos = validar(_FilaReclamacion, fila)
-        return Reclamacion(
-            datos.alert_id, datos.person_id, datos.alert_rule_id, datos.alert_severity
+            raise DatosInvalidos(_MENSAJE_RESPUESTA)
+        return validar(_FilaSalido, fila).salido
+
+    def segundos_reclamada(self, call_id: str) -> float | None:
+        """Segundos desde la reclamación; `None` si esa llamada no se escala."""
+        fila = _una_fila(
+            self._leer(SQL_EDAD_RECLAMACION, [param_uuid("call_id", call_id)])
         )
+        return None if fila is None else float(validar(_FilaEdad, fila).segundos)
 
     def liberar(self, call_id: str) -> None:
         """Deshace la reclamación de esa llamada (exige tocar una fila)."""
@@ -176,7 +268,11 @@ class AuroraEscalado(AuroraAdapter):
         """Avisos ya reservados para esa alerta y ese contacto."""
         filas = self._leer(
             SQL_INTENTOS_AVISO,
-            [param_uuid("alert_id", alert_id), param_uuid("contact_id", contacto_id)],
+            [
+                param_uuid("alert_id", alert_id),
+                param_uuid("contact_id", contacto_id),
+                _param_entero("caducidad", CADUCIDAD_RECLAMACION_S),
+            ],
         )
         fila = _una_fila(filas)
         if fila is None:

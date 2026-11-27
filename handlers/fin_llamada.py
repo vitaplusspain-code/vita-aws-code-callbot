@@ -12,6 +12,12 @@ igual a `true`; en cualquier otro caso solo deja constancia
 (`escalado_desactivado`). Si el escalado falla se registra (`escalado_fallido`)
 y se relanza: el reintento de EventBridge vuelve a escalar, porque el servicio
 suelta la reclamación cuando no salió ningún aviso.
+
+Si E1 (el turno final de la conversación) tiene el escalado en marcha y el
+aviso aún no ha salido, el servicio lanza `EscaladoEnCurso`: el handler la deja
+salir sin tragarla para que Lambda reintente la invocación asíncrona (2 veces,
+a ~1 y ~2 min); si la reclamación caduca entre medias, el reintento la retoma.
+Solo se registra el código, sin datos.
 """
 
 import functools
@@ -22,7 +28,12 @@ from aws_lambda_powertools import Logger
 from aws_lambda_powertools.logging import utils as logging_utils
 
 from adapters.aurora_fin_llamada import AuroraFinLlamada
-from core.errores import ErrorCallbot, ErrorConfiguracion, EventoInvalido
+from core.errores import (
+    ErrorCallbot,
+    ErrorConfiguracion,
+    EscaladoEnCurso,
+    EventoInvalido,
+)
 from core.fin_llamada import ServicioFinLlamada
 from handlers.config import VAR_CONNECT_INSTANCE_ARN, fin_llamada_activa
 from handlers.escalado import construir_escalador
@@ -68,6 +79,9 @@ def handler(event: object, context: object) -> dict[str, Any]:
     except EventoInvalido as error:
         logger.warning("fin_llamada_evento_invalido", extra={"codigo": error.codigo})
         return {"estado": "evento_invalido"}
+    except EscaladoEnCurso as error:
+        logger.warning("fin_llamada_en_curso", extra={"codigo": error.codigo})
+        raise
     except ErrorCallbot as error:
         logger.error("fin_llamada_fallida", extra={"codigo": error.codigo})
         raise

@@ -17,6 +17,13 @@ Implementa el puerto `Escalador` de `core/fin_llamada.py` en `core/escalar.py` (
 - Descartes (sin consentimiento, contacto o lista blanca; ya avisada): la reclamación se queda.
 - Solo se escalan los propósitos de protocolo. Un check-in o un `alert_notice` devuelven `no_aplica`. Las filas con `error_code = 'inactividad_nocturna'` (solo registro) no se reclaman ni salen como pendientes.
 
+## E2: qué escala y reclamación viva o huérfana
+
+- Con `protocol_exit` guardado, E2 lee del catálogo (`core/protocolos/`) el nivel y la clave del texto de esa salida (si escala `none`, no escala). Sin salida: `family_urgent` y `no_response`. Una salida que el catálogo no conoce se trata como urgente (log `fin_llamada_salida_desconocida`, sin datos). Así, si E1 falló o se difirió, el aviso no se pierde; si E1 sí escaló, la reclamación evita el doble aviso.
+- Si la reclamación es rechazada, E2 comprueba si el aviso ya salió (fila hija `alert_notice` con `connect_contact_id` y sin `failed`): entonces termina bien. Si no salió y la reclamación tiene menos de `CADUCIDAD_RECLAMACION_S` (60 s), lanza `EscaladoEnCurso` y Lambda reintenta (2 veces, ~1 y ~2 min). Si es más vieja, la retoma con un `UPDATE` atómico (`SQL_RETOMAR`) y escala. E1 nunca retoma.
+- Una reserva `alert_notice` sin contacto ni resultado y de más de 60 s cuenta como fallida al contar intentos (el tope de 3 se mantiene).
+- `escalation` solo lo escribe la reclamación, junto con `escalated_at` (la restricción `callbot_call_escalated_at_check` de la 0015 lo exige); la salida del protocolo guarda `protocol_exit` y las banderas, no `escalation`.
+
 ## Interruptor
 
 `LLAMADAS_ACTIVAS` distinto de `true`: `EscaladorDesactivado` (log `escalado_desactivado`).

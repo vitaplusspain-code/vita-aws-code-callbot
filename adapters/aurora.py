@@ -37,6 +37,7 @@ __all__ = [
     "param_texto",
     "param_texto_o_nulo",
     "param_uuid",
+    "condicion_aviso_salido",
     "validar",
 ]
 
@@ -87,6 +88,22 @@ CODIGOS_AWS_CONOCIDOS = (
 # se montan una vez al importar el módulo, nunca con datos de entrada (esos van
 # como parámetros).
 ESQUEMA_CALLBOT = "callbot"
+
+
+def condicion_aviso_salido(id_padre: str) -> str:
+    """Subconsulta: hay un `alert_notice` hijo que de verdad salió.
+
+    Salió = tiene `connect_contact_id` y no acabó `failed`. `id_padre` es una
+    expresión SQL fija del código (un parámetro o una columna), nunca un dato.
+    """
+    return (
+        f"SELECT 1 FROM {ESQUEMA_CALLBOT}.callbot_call AS h "
+        f"WHERE h.parent_call_id = {id_padre} AND h.purpose = 'alert_notice' "
+        "AND h.connect_contact_id IS NOT NULL "
+        "AND h.outcome IS DISTINCT FROM 'failed'"
+    )
+
+
 ESQUEMA_PUBLICO = "public"
 
 SQL_REGISTRAR_RECEPCION = (
