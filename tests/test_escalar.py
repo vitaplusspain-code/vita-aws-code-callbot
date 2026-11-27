@@ -3,8 +3,9 @@ from itertools import product
 
 import pytest
 
-from core.errores import ErrorBaseDatos, ErrorConnect
+from core.errores import ErrorBaseDatos, ErrorCallbot, ErrorConnect, EscaladoEnCurso
 from core.escalar import (
+    CADUCIDAD_RECLAMACION_S,
     INTENTOS_MAXIMOS,
     PERMISO_AVISOS,
     EscaladorDesactivado,
@@ -40,6 +41,7 @@ def _escalada(
     nivel: NivelEscalado = NivelEscalado.FAMILY_URGENT,
     codigo_salida: str | None = "no_response",
     codigo_texto: str | None = None,
+    desde_fin_llamada: bool = False,
 ) -> Escalada:
     return Escalada(
         CALL_ID,
@@ -49,6 +51,7 @@ def _escalada(
         nivel=nivel,
         codigo_salida=codigo_salida,
         codigo_texto_familiar=codigo_texto,
+        desde_fin_llamada=desde_fin_llamada,
     )
 
 
@@ -525,3 +528,180 @@ def test_cada_nivel_y_protocolo_produce_un_mensaje_con_el_112() -> None:
         )
 
         assert "112" in canal.llamadas[0][1].detalle
+
+
+# --- E2 y la reclamación viva o huérfana (H2) -----------------------------------
+
+
+def _e2() -> Escalada:
+    return _escalada(desde_fin_llamada=True)
+
+
+def _reclamada_hace(
+    segundos: float | None, **kwargs: object
+) -> RepositorioEscaladoFalso:
+    """Repositorio cuya llamada ya fue reclamada por otro hace `segundos`."""
+    repo = RepositorioEscaladoFalso(**kwargs)  # type: ignore[arg-type]
+    repo.reclamadas.append((CALL_ID, "family_urgent"))
+    repo.edad = segundos
+    return repo
+
+
+def test_la_caducidad_supera_el_timeout_de_e1() -> None:
+    assert CADUCIDAD_RECLAMACION_S == 60
+    assert CADUCIDAD_RECLAMACION_S > 25
+
+
+def test_escalado_en_curso_es_un_error_del_dominio_con_codigo() -> None:
+    assert issubclass(EscaladoEnCurso, ErrorCallbot)
+    assert EscaladoEnCurso.codigo == "escalado_en_curso"
+
+
+def test_e2_con_reclamacion_viva_y_sin_aviso_salido_pide_reintento() -> None:
+    repo = _reclamada_hace(10.0)
+    canal = CanalFalso()
+
+    with pytest.raises(EscaladoEnCurso):
+        _servicio(repo, canal).procesar(_e2())
+
+    assert canal.llamadas == []
+    assert repo.retomadas == []
+    assert repo.liberadas == []
+
+
+def test_e2_con_reclamacion_viva_pero_aviso_ya_salido_termina_bien() -> None:
+    repo = _reclamada_hace(10.0, aviso_ya_salido=True)
+    canal = CanalFalso()
+
+    resultado = _servicio(repo, canal).procesar(_e2())
+
+    assert resultado is ResultadoEscalado.YA_ESCALADA
+    assert canal.llamadas == []
+    assert repo.retomadas == []
+
+
+def test_e2_retoma_la_reclamacion_caducada_y_llama_una_sola_vez() -> None:
+    repo = _reclamada_hace(CADUCIDAD_RECLAMACION_S + 1)
+    canal = CanalFalso()
+    servicio = _servicio(repo, canal)
+
+    primero = servicio.procesar(_e2())
+    segundo = servicio.procesar(_e2())
+
+    assert primero is ResultadoEscalado.LLAMADA
+    assert segundo is ResultadoEscalado.YA_ESCALADA
+    assert len(canal.llamadas) == 1
+    assert repo.retomadas == [(CALL_ID, "family_urgent", CADUCIDAD_RECLAMACION_S)]
+    assert repo.reservas[0].parent_call_id == CALL_ID
+
+
+def test_el_reintento_tras_el_en_curso_retoma_cuando_caduca() -> None:
+    repo = _reclamada_hace(10.0)
+    canal = CanalFalso()
+    servicio = _servicio(repo, canal)
+    with pytest.raises(EscaladoEnCurso):
+        servicio.procesar(_e2())
+
+    repo.edad = CADUCIDAD_RECLAMACION_S + 60.0  # el reintento llega ~1 min después
+    resultado = servicio.procesar(_e2())
+
+    assert resultado is ResultadoEscalado.LLAMADA
+    assert len(canal.llamadas) == 1
+
+
+def test_e2_con_la_reclamacion_justo_en_el_limite_ya_se_retoma() -> None:
+    repo = _reclamada_hace(float(CADUCIDAD_RECLAMACION_S))
+
+    resultado = _servicio(repo).procesar(_e2())
+
+    assert resultado is ResultadoEscalado.LLAMADA
+
+
+def test_e2_si_otro_retoma_primero_no_llama() -> None:
+    repo = _reclamada_hace(CADUCIDAD_RECLAMACION_S + 1)
+    repo.retomadas.append(("otro", "family_urgent", CADUCIDAD_RECLAMACION_S))
+    canal = CanalFalso()
+
+    resultado = _servicio(repo, canal).procesar(_e2())
+
+    assert resultado is ResultadoEscalado.YA_ESCALADA
+    assert canal.llamadas == []
+
+
+def test_e2_con_la_reclamacion_liberada_entre_medias_pide_reintento() -> None:
+    repo = _reclamada_hace(0.0)  # E1 la soltó justo después de rechazarnos
+
+    with pytest.raises(EscaladoEnCurso):
+        _servicio(repo).procesar(_e2())
+
+
+def test_una_llamada_no_elegible_no_se_retoma_nunca() -> None:
+    """Inactividad nocturna u otro propósito: no hay nada que recoger."""
+    repo = _reclamada_hace(None)
+    canal = CanalFalso()
+
+    resultado = _servicio(repo, canal).procesar(_e2())
+
+    assert resultado is ResultadoEscalado.YA_ESCALADA
+    assert repo.retomadas == []
+    assert canal.llamadas == []
+
+
+def test_e1_con_la_reclamacion_rechazada_no_hace_nada_mas() -> None:
+    repo = _reclamada_hace(CADUCIDAD_RECLAMACION_S + 100.0)
+    canal = CanalFalso()
+
+    resultado = _servicio(repo, canal).procesar(_escalada())
+
+    assert resultado is ResultadoEscalado.YA_ESCALADA
+    assert repo.orden == ["reclamar"]
+    assert canal.llamadas == []
+
+
+def test_la_retoma_que_falla_antes_de_llamar_libera_y_relanza() -> None:
+    repo = _reclamada_hace(CADUCIDAD_RECLAMACION_S + 1)
+    repo.errores["nombre_persona"] = error_base_datos()
+
+    with pytest.raises(ErrorBaseDatos):
+        _servicio(repo).procesar(_e2())
+
+    assert repo.liberadas == [CALL_ID]
+
+
+def test_la_retoma_respeta_el_tope_de_intentos() -> None:
+    repo = _reclamada_hace(
+        CADUCIDAD_RECLAMACION_S + 1,
+        intentos=IntentosAviso(INTENTOS_MAXIMOS, INTENTOS_MAXIMOS, INTENTOS_MAXIMOS),
+    )
+    canal = CanalFalso()
+
+    resultado = _servicio(repo, canal).procesar(_e2())
+
+    assert resultado is ResultadoEscalado.INTENTOS_AGOTADOS
+    assert canal.llamadas == []
+
+
+def test_la_retoma_con_un_aviso_vivo_reservado_no_avisa_dos_veces() -> None:
+    """Aviso en marcha (no fallido ni huérfano): el recuento lo da por hecho."""
+    repo = _reclamada_hace(CADUCIDAD_RECLAMACION_S + 1, intentos=IntentosAviso(1, 0, 1))
+    canal = CanalFalso()
+
+    resultado = _servicio(repo, canal).procesar(_e2())
+
+    assert resultado is ResultadoEscalado.YA_AVISADA
+    assert canal.llamadas == []
+
+
+def test_en_curso_se_registra_como_aviso_sin_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    repo = _reclamada_hace(5.0)
+
+    with pytest.raises(EscaladoEnCurso):
+        _servicio(repo).escalar(_e2())
+
+    assert _registros(caplog, "escalado_fallido") == []
+    registro = _registros(caplog, "escalado_en_curso")
+    assert registro[0].levelno == logging.WARNING
+    assert CALL_ID not in caplog.text

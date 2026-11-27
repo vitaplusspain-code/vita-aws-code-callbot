@@ -13,6 +13,7 @@ from core.errores import (
     ErrorBaseDatos,
     ErrorConfiguracion,
     ErrorConnect,
+    EscaladoEnCurso,
     PropositoDesconocido,
 )
 from core.escalar import EscaladorDesactivado, IntentosAviso
@@ -162,6 +163,23 @@ def test_fallo_de_base_de_datos_se_relanza_para_que_reintente(
         _lanzar(_evento())
 
 
+def test_escalado_en_curso_se_relanza_para_que_lambda_reintente(
+    repo: RepoFalso, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    repo.error = EscaladoEnCurso(f"en curso {CALL_ID} {CONTACTO}")
+
+    with pytest.raises(EscaladoEnCurso):
+        _lanzar(_evento())
+
+    registros = [r for r in caplog.records if r.message == "fin_llamada_en_curso"]
+    assert len(registros) == 1
+    assert registros[0].levelno == logging.WARNING
+    assert registros[0].codigo == "escalado_en_curso"  # type: ignore[attr-defined]
+    assert CONTACTO not in caplog.text
+    assert CALL_ID not in caplog.text
+
+
 def test_error_inesperado_se_relanza_sin_datos_en_el_log(
     repo: RepoFalso, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -216,6 +234,7 @@ def test_el_escalador_recibe_la_llamada_sin_respuesta(
             True,
             NivelEscalado.FAMILY,
             "no_response",
+            desde_fin_llamada=True,
         )
     ]
 

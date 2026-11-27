@@ -25,6 +25,16 @@ Estrategia de fallos (nunca un aviso doble ni uno perdido sin registro):
 - Los descartes (sin consentimiento, sin contacto, fuera de la lista blanca,
   ya avisada) dejan la reclamación puesta: reintentar no cambiaría nada.
 
+Reclamación viva o huérfana (solo E2, el evento de fin de llamada). Si la
+reclamación es rechazada, E2 mira si el aviso ya salió (fila hija `alert_notice`
+con contacto y sin `failed`): entonces termina bien. Si no salió y la
+reclamación tiene menos de `CADUCIDAD_RECLAMACION_S`, E1 puede seguir en marcha:
+se lanza `EscaladoEnCurso` y Lambda reintenta la invocación asíncrona (máx. 2
+veces). Si es más vieja, E1 murió o falló: E2 la retoma con un `UPDATE`
+atómico y escala. E1 nunca retoma. Una reserva `alert_notice` sin contacto ni
+resultado y más vieja que ese plazo cuenta como fallida (la Lambda murió antes
+de llamar), pero el tope de `INTENTOS_MAXIMOS` se mantiene.
+
 Un check-in sin conversación no tiene alerta (la fila `alert_notice` exige
 `alert_id` y regla) y en el MVP no se escala: solo se registra (`no_aplica`).
 Este módulo no importa AWS y no registra datos personales.
@@ -38,7 +48,12 @@ from typing import Protocol, runtime_checkable
 from uuid import uuid4
 
 from core.destinatario import Destinatario
-from core.errores import ErrorBaseDatos, ErrorCallbot, ErrorCanal
+from core.errores import (
+    ErrorBaseDatos,
+    ErrorCallbot,
+    ErrorCanal,
+    EscaladoEnCurso,
+)
 from core.fin_llamada import (
     PROPOSITOS_PROTOCOLO,
     Escalada,
@@ -51,6 +66,7 @@ from core.protocolos.catalogo import PROTOCOLOS
 from core.puertos import CanalAviso
 
 __all__ = [
+    "CADUCIDAD_RECLAMACION_S",
     "CODIGO_FALLO_INTERNO",
     "INTENTOS_MAXIMOS",
     "PERMISO_AVISOS",
@@ -72,6 +88,9 @@ PERMISO_AVISOS = "alert_calls"
 CODIGO_FALLO_INTERNO = "error_interno"
 # Intentos de aviso por alerta y contacto: el primero y dos tras fallos.
 INTENTOS_MAXIMOS = 3
+# Segundos tras los que una reclamación sin aviso salido se da por huérfana.
+# Supera el timeout de 25 s de la Lambda de E1, que es quien reclama primero.
+CADUCIDAD_RECLAMACION_S = 60
 
 
 class ResultadoEscalado(StrEnum):
@@ -158,6 +177,25 @@ class RepositorioEscalado(Protocol):
         """Deshace la reclamación (compensación: no salió ningún aviso)."""
         ...
 
+    def aviso_salido(self, call_id: str) -> bool:
+        """Indica si ya hay un aviso hijo con contacto de Connect y sin `failed`."""
+        ...
+
+    def segundos_reclamada(self, call_id: str) -> float | None:
+        """Segundos desde la reclamación (0 si está suelta); `None` si no procede.
+
+        `None` es una llamada que nunca se escala (otro propósito, o la fila de
+        solo registro de la inactividad nocturna).
+        """
+        ...
+
+    def retomar(self, call_id: str, nivel: str, caducidad_s: int) -> Reclamacion | None:
+        """Retoma de forma atómica una reclamación de más de `caducidad_s`.
+
+        `None` si no caducó, no es elegible o ya la retomó otro.
+        """
+        ...
+
     def nombre_persona(self, person_id: str) -> str | None:
         """Nombre de la persona mayor, o `None` si no existe."""
         ...
@@ -240,6 +278,12 @@ class ServicioEscalado:
         """
         try:
             resultado = self.procesar(escalada)
+        except EscaladoEnCurso as error:
+            logger.warning(
+                "escalado_en_curso",
+                extra={"proposito": escalada.proposito, "codigo": error.codigo},
+            )
+            raise
         except ErrorCallbot as error:
             logger.error(
                 "escalado_fallido",
@@ -267,6 +311,8 @@ class ServicioEscalado:
         if escalada.proposito not in PROPOSITOS_PROTOCOLO:
             return ResultadoEscalado.NO_APLICA
         reclamacion = self.repositorio.reclamar(escalada.call_id, escalada.nivel.value)
+        if reclamacion is None and escalada.desde_fin_llamada:
+            reclamacion = self._tras_rechazo(escalada)
         if reclamacion is None:
             return ResultadoEscalado.YA_ESCALADA
         try:
@@ -277,6 +323,24 @@ class ServicioEscalado:
         if isinstance(preparado, ResultadoEscalado):
             return preparado
         return self._llamar(escalada.call_id, preparado)
+
+    def _tras_rechazo(self, escalada: Escalada) -> Reclamacion | None:
+        """E2 con la reclamación rechazada: `None` si no hay nada que hacer.
+
+        Lanza `EscaladoEnCurso` si E1 puede seguir en marcha (reintento de
+        Lambda); devuelve la reclamación si la retomó porque estaba huérfana.
+        """
+        call_id = escalada.call_id
+        if self.repositorio.aviso_salido(call_id):
+            return None
+        edad = self.repositorio.segundos_reclamada(call_id)
+        if edad is None:
+            return None
+        if edad < CADUCIDAD_RECLAMACION_S:
+            raise EscaladoEnCurso("El escalado sigue en curso.")
+        return self.repositorio.retomar(
+            call_id, escalada.nivel.value, CADUCIDAD_RECLAMACION_S
+        )
 
     def _preparar(
         self, escalada: Escalada, reclamacion: Reclamacion

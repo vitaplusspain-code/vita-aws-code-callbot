@@ -7,6 +7,10 @@ pisa, y si algo falla entre las dos un reintento repite las dos sin daño. Solo
 se escribe `ended_at` y `outcome` (permisos de `callbot`, ver
 `propuesta-vistas-y-permisos.sql`). Todo SQL va parametrizado; en los logs no
 va nunca un contacto ni un teléfono.
+
+`pendiente_escalado` también devuelve las llamadas de protocolo ya reclamadas
+cuyo aviso no ha salido: así un reintento de E2 (tras `EscaladoEnCurso`) vuelve
+a encontrarlas y el escalador decide si espera, retoma o termina.
 """
 
 import re
@@ -17,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
 from adapters.aurora import (
     ESQUEMA_CALLBOT,
     ClienteDataApi,
+    condicion_aviso_salido,
     param_texto,
     param_texto_o_nulo,
     param_uuid,
@@ -49,15 +54,18 @@ _COLUMNAS = (
     f"FROM {ESQUEMA_CALLBOT}.callbot_call "
 )
 SQL_BUSCAR = f"{_COLUMNAS}WHERE {_ABIERTA}"
-# Llamadas ya cerradas con el escalado sin reclamar (`escalated_at` lo reclama
-# el escalador real, de forma atómica). Los propósitos son constantes, no datos.
+# Llamadas ya cerradas con el escalado pendiente: sin reclamar o, en protocolos,
+# reclamadas pero sin aviso salido (E1 falló, murió o sigue en marcha). El check-in
+# nunca se reclama. Los propósitos son constantes, no datos.
 _PROTOCOLOS_SQL = ", ".join(f"'{p}'" for p in sorted(PROPOSITOS_PROTOCOLO))
 SQL_PENDIENTE = (
     f"{_COLUMNAS}WHERE connect_contact_id = :contacto_id "
-    "AND ended_at IS NOT NULL AND escalated_at IS NULL "
+    "AND ended_at IS NOT NULL "
     # Fila de solo registro (inactividad de noche): nunca se escala.
     "AND error_code IS DISTINCT FROM 'inactividad_nocturna' "
-    f"AND (purpose = 'checkin' OR purpose IN ({_PROTOCOLOS_SQL}))"
+    "AND ((purpose = 'checkin' AND escalated_at IS NULL) "
+    f"OR (purpose IN ({_PROTOCOLOS_SQL}) AND (escalated_at IS NULL "
+    f"OR NOT EXISTS ({condicion_aviso_salido('callbot_call.id')}))))"
 )
 SQL_CERRAR = (
     f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "

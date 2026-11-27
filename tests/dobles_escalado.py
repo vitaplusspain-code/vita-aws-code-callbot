@@ -36,6 +36,10 @@ class RepositorioEscaladoFalso:
     fallos: list[tuple[str, str]] = field(default_factory=list)
     orden: list[str] = field(default_factory=list)
     permiso_pedido: str | None = None
+    # Solo para E2: el aviso ya salió, edad de la reclamación (None: no elegible).
+    aviso_ya_salido: bool = False
+    edad: float | None = 0.0
+    retomadas: list[tuple[str, str, int]] = field(default_factory=list)
 
     def _fallar(self, metodo: str) -> None:
         self.orden.append(metodo)
@@ -47,6 +51,25 @@ class RepositorioEscaladoFalso:
         if self.reclamacion is None or self.reclamadas:
             return None
         self.reclamadas.append((call_id, nivel))
+        return self.reclamacion
+
+    def aviso_salido(self, call_id: str) -> bool:
+        self._fallar("aviso_salido")
+        return self.aviso_ya_salido
+
+    def segundos_reclamada(self, call_id: str) -> float | None:
+        self._fallar("segundos_reclamada")
+        return self.edad
+
+    def retomar(self, call_id: str, nivel: str, caducidad_s: int) -> Reclamacion | None:
+        """Atómica: solo una la retoma y solo si la reclamación caducó."""
+        self._fallar("retomar")
+        caducada = self.edad is not None and self.edad >= caducidad_s
+        if self.reclamacion is None or self.retomadas or not caducada:
+            return None
+        self.retomadas.append((call_id, nivel, caducidad_s))
+        self.reclamadas.append((call_id, nivel))
+        self.edad = 0.0
         return self.reclamacion
 
     def liberar(self, call_id: str) -> None:
@@ -81,6 +104,7 @@ class RepositorioEscaladoFalso:
     def registrar_contacto(self, call_id: str, contact_id: str) -> None:
         self._fallar("registrar_contacto")
         self.contactos_registrados.append((call_id, contact_id))
+        self.aviso_ya_salido = True
 
     def registrar_fallo(self, call_id: str, codigo: str) -> None:
         self._fallar("registrar_fallo")

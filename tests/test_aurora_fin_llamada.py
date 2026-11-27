@@ -260,7 +260,6 @@ def test_el_sql_de_pendiente_pide_cerrada_sin_reclamar_y_solo_conocidas() -> Non
     assert "purpose = 'checkin'" in sql
     for proposito in PROPOSITOS_PROTOCOLO:
         assert f"'{proposito}'" in sql
-    assert "alert_notice" not in sql
     assert "UPDATE" not in sql
     assert "%s" not in sql
 
@@ -301,6 +300,20 @@ def test_pendiente_con_filas_mal_formadas_falla_cerrado(filas: Any) -> None:
 
         with pytest.raises(DatosInvalidos):
             _adaptador(cliente).pendiente_escalado(CONTACTO)
+
+
+def test_pendiente_incluye_reclamadas_sin_aviso_salido_solo_en_protocolos() -> None:
+    """Un reintento de E2 debe encontrar la llamada aunque esté reclamada."""
+    sql = modulo.SQL_PENDIENTE
+
+    assert "NOT EXISTS" in sql
+    assert "parent_call_id = callbot_call.id" in sql
+    assert "purpose = 'alert_notice'" in sql
+    assert "connect_contact_id IS NOT NULL" in sql
+    assert "outcome IS DISTINCT FROM 'failed'" in sql
+    # El check-in nunca se reclama: solo cuenta si sigue sin reclamar.
+    assert "(purpose = 'checkin' AND escalated_at IS NULL)" in sql
+    assert "::" not in sql
 
 
 def test_los_pendientes_excluyen_la_fila_de_inactividad_nocturna() -> None:

@@ -7,6 +7,7 @@ import pytest
 
 from core.errores import EventoInvalido, PropositoDesconocido
 from core.fin_llamada import (
+    CODIGO_SIN_RESPUESTA,
     PROPOSITOS_PROTOCOLO,
     CierreLlamada,
     Escalada,
@@ -21,6 +22,8 @@ from core.fin_llamada import (
     decidir_resultado,
     parsear_evento,
 )
+from core.protocolos.catalogo import PROTOCOLOS as PROTOCOLOS_CATALOGO
+from core.protocolos.modelo import Escalado, Salida
 
 CONTACTO = "11111111-2222-3333-4444-555555555555"
 CALL_ID = "44444444-4444-4444-4444-444444444444"
@@ -274,6 +277,7 @@ def test_no_contesta_cierra_y_escala() -> None:
             sin_conversacion=True,
             nivel=NivelEscalado.FAMILY,
             codigo_salida="no_response",
+            desde_fin_llamada=True,
         )
     ]
 
@@ -317,6 +321,7 @@ def test_contestada_y_colgada_sin_hablar_escala_en_el_checkin() -> None:
             sin_conversacion=True,
             nivel=NivelEscalado.FAMILY,
             codigo_salida="no_response",
+            desde_fin_llamada=True,
         )
     ]
 
@@ -408,13 +413,84 @@ def test_protocolo_sin_salida_escala_siempre_como_urgente(
     assert esc.escaladas[0].codigo_salida == "no_response"
 
 
-@pytest.mark.parametrize("proposito", PROTOCOLOS)
-def test_protocolo_con_salida_no_escala(proposito: str) -> None:
-    servicio, _, esc = _servicio(CierreLlamada(CALL_ID, proposito, False, "no_fall"))
+SALIDAS_DEL_CATALOGO = [
+    (proposito, salida)
+    for proposito, protocolo in PROTOCOLOS_CATALOGO.items()
+    for salida in protocolo.salidas
+]
+NIVELES = {
+    Escalado.FAMILY: NivelEscalado.FAMILY,
+    Escalado.FAMILY_URGENT: NivelEscalado.FAMILY_URGENT,
+}
+
+
+@pytest.mark.parametrize(
+    ("proposito", "salida"),
+    [par for par in SALIDAS_DEL_CATALOGO if par[1].escalado is Escalado.NONE],
+)
+def test_salida_sin_escalado_no_escala(proposito: str, salida: Salida) -> None:
+    cierre = CierreLlamada(CALL_ID, proposito, False, salida.codigo)
+    servicio, _, esc = _servicio(cierre)
 
     servicio.procesar(_evento(connectedToSystemTimestamp=CONECTADO))
 
     assert esc.escaladas == []
+
+
+@pytest.mark.parametrize(
+    ("proposito", "salida"),
+    [par for par in SALIDAS_DEL_CATALOGO if par[1].escalado is not Escalado.NONE],
+)
+def test_salida_que_escala_y_no_se_hizo_en_e1_escala_con_su_nivel_y_texto(
+    proposito: str, salida: Salida
+) -> None:
+    """E1 falló o se difirió: E2 recoge el aviso con lo que dice el catálogo."""
+    cierre = CierreLlamada(CALL_ID, proposito, False, salida.codigo)
+    servicio, _, esc = _servicio(cierre)
+
+    servicio.procesar(_evento(connectedToSystemTimestamp=CONECTADO))
+
+    assert len(esc.escaladas) == 1
+    escalada = esc.escaladas[0]
+    assert escalada.nivel is NIVELES[salida.escalado]
+    assert escalada.codigo_salida == salida.codigo
+    assert escalada.codigo_texto_familiar == salida.codigo_texto_familiar
+    assert escalada.desde_fin_llamada is True
+
+
+def test_salida_que_escala_se_recoge_tambien_en_la_reevaluacion() -> None:
+    pendiente = CierreLlamada(CALL_ID, "protocol_fall", False, "fall_unwell")
+    servicio, _, esc = _servicio(None, pendiente)
+
+    assert servicio.procesar(_evento()) is EstadoFin.REESCALADA
+    assert [e.codigo_salida for e in esc.escaladas] == ["fall_unwell"]
+
+
+@pytest.mark.parametrize("proposito", PROTOCOLOS)
+def test_salida_desconocida_escala_como_urgente_sin_datos_en_el_log(
+    proposito: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    cierre = CierreLlamada(CALL_ID, proposito, False, "salida_inventada")
+    servicio, _, esc = _servicio(cierre)
+
+    servicio.procesar(_evento(connectedToSystemTimestamp=CONECTADO))
+
+    assert len(esc.escaladas) == 1
+    assert esc.escaladas[0].nivel is NivelEscalado.FAMILY_URGENT
+    assert esc.escaladas[0].codigo_salida == CODIGO_SIN_RESPUESTA
+    assert esc.escaladas[0].codigo_texto_familiar is None
+    assert "fin_llamada_salida_desconocida" in caplog.text
+    assert "salida_inventada" not in caplog.text
+    assert CALL_ID not in caplog.text
+
+
+def test_sin_salida_marca_la_escalada_como_del_fin_de_llamada() -> None:
+    servicio, _, esc = _servicio(CierreLlamada(CALL_ID, "protocol_fall", False, None))
+
+    servicio.procesar(_evento())
+
+    assert esc.escaladas[0].desde_fin_llamada is True
 
 
 def test_proposito_desconocido_se_ignora_sin_relanzar(
