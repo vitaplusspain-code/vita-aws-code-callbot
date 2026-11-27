@@ -55,6 +55,18 @@ class DatosInvalidos(ErrorBaseDatos):
     codigo = "datos_invalidos"
 
 
+class EventoInvalido(ErrorCallbot):
+    """El evento de fin de contacto de Connect no tiene el formato esperado."""
+
+    codigo = "evento_invalido"
+
+
+class PropositoDesconocido(ErrorCallbot):
+    """La llamada tiene un propósito que este flujo no conoce."""
+
+    codigo = "proposito_desconocido"
+
+
 class ErrorConfiguracion(ErrorCallbot):
     """La configuración de la aplicación es incorrecta."""
 
