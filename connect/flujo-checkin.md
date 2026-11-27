@@ -6,6 +6,8 @@ La llamada solo lleva un atributo de contacto, `call_id` (`$.Attributes.call_id`
 
 Hay dos formas de crearlo. Las dos dan el mismo resultado. Los nombres de menús y opciones de la consola pueden variar un poco según la versión de Connect.
 
+> **Nota (decisiones 46 a 50): flujo genérico de «llamada a la persona».** Este flujo ya no es solo el del check-in diario. Es el flujo genérico con el que se llama a la persona mayor: lo usa el lanzador del check-in y también el modo protocolo (`core/atender_alerta.py`), cuando una alerta de caída, inactividad o geocerca llama primero a la persona. Las Lambdas de aviso lo reciben como `CONNECT_FLUJO_CONVERSACION_ID` (el mismo valor que `ConnectFlujoCheckinId`) y lo piden en una segunda instancia de `ConnectAdapter`, siempre con el atributo `call_id`. El flujo no distingue el motivo: la Lambda de la conversación lo averigua por el `purpose` de la fila (`checkin` o `protocol_*`). No hace falta crear ni importar otro flujo ni cambiar `ConnectFlujoCheckinId`. El cierre de error del bloque 3 acaba en «Hasta mañana», que no tiene sentido tras una alerta; lo vuelve neutro el bloque C (conversación de protocolos), no esta rama.
+
 ## Antes de empezar
 
 - El stack de Frankfurt está desplegado y el bot está asociado a la instancia (`DESPLIEGUE.md` del repo de infra, apartado 10.3, pasos 3 y 4).

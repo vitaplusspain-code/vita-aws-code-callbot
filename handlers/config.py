@@ -1,5 +1,7 @@
 """Lectura de la configuración de las Lambdas desde variables de entorno."""
 
+import logging
+import re
 from collections.abc import Mapping
 
 from adapters.aurora import VARIABLES_AURORA
@@ -13,19 +15,31 @@ __all__ = [
     "VAR_ANTIGUEDAD_MAXIMA",
     "VAR_CONNECT_INSTANCE_ARN",
     "VAR_DEMO_ACTIVA",
+    "VAR_FLUJO_CONVERSACION",
     "VAR_FIN_LLAMADA_ACTIVA",
     "VAR_LISTA_BLANCA",
     "VAR_LLAMADAS_ACTIVAS",
+    "VAR_PROTOCOLOS_ACTIVOS",
     "VAR_REGLAS_SIEMPRE",
     "aurora_configurada",
     "demo_activa",
+    "flujo_conversacion_valido",
     "fin_llamada_activa",
     "lista_blanca_desde_entorno",
     "llamadas_activas",
+    "protocolos_activos",
     "reglas_desde_entorno",
 ]
 
+logger = logging.getLogger(__name__)
+
 VAR_LLAMADAS_ACTIVAS = "LLAMADAS_ACTIVAS"
+VAR_PROTOCOLOS_ACTIVOS = "PROTOCOLOS_ACTIVOS"
+VAR_FLUJO_CONVERSACION = "CONNECT_FLUJO_CONVERSACION_ID"
+# Igual que `AllowedPattern` de `ProtocolosActivos` en la plantilla de Irlanda.
+_PATRON_PROTOCOLOS = re.compile(r"(|P[2-4](,P[2-4])*)")
+# Igual que `AllowedPattern` de `ConnectFlujoCheckinId` (sin vacío).
+_PATRON_FLUJO = re.compile(r"[A-Za-z0-9-]{1,64}")
 VAR_LISTA_BLANCA = "LISTA_BLANCA"
 VAR_DEMO_ACTIVA = "DEMO_ACTIVA"
 VAR_CONNECT_INSTANCE_ARN = "CONNECT_INSTANCE_ARN"
@@ -117,3 +131,29 @@ def fin_llamada_activa(entorno: Mapping[str, str]) -> bool:
     Falla cerrado: cualquier otro valor, o la ausencia, es apagado.
     """
     return entorno.get(VAR_FIN_LLAMADA_ACTIVA, "").strip().lower() == "true"
+
+
+def flujo_conversacion_valido(valor: str) -> bool:
+    """Indica si el id del flujo de conversación tiene la forma de un id de Connect."""
+    return _PATRON_FLUJO.fullmatch(valor) is not None
+
+
+def protocolos_activos(entorno: Mapping[str, str]) -> frozenset[str]:
+    """Códigos de protocolo activos (`P2`, `P3`, `P4`) de `PROTOCOLOS_ACTIVOS`.
+
+    Vacío o ausente, ninguno: la alerta avisa directamente al familiar, como
+    antes de los protocolos. Falla cerrado: un valor que no cumple el patrón, o
+    con protocolos pero sin un `CONNECT_FLUJO_CONVERSACION_ID` válido, deja los
+    protocolos apagados y lo anota en el log (sin el valor). Así una mala
+    configuración nunca deja una caída sin aviso.
+    """
+    texto = entorno.get(VAR_PROTOCOLOS_ACTIVOS, "").strip()
+    if _PATRON_PROTOCOLOS.fullmatch(texto) is None:
+        logger.warning("protocolos_activos_invalido")
+        return frozenset()
+    if not texto:
+        return frozenset()
+    if not flujo_conversacion_valido(entorno.get(VAR_FLUJO_CONVERSACION, "").strip()):
+        logger.warning("flujo_conversacion_invalido")
+        return frozenset()
+    return frozenset(texto.split(","))
