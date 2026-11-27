@@ -36,6 +36,7 @@ from botocore.exceptions import (
     ProfileNotFound,
 )
 from personas import PERSONAS, Persona
+from protocolos import PROPOSITOS_PROTOCOLO, PROTOCOLOS, Protocolo
 
 __all__ = [
     "Config",
@@ -43,11 +44,13 @@ __all__ = [
     "Demo",
     "ErrorDemo",
     "EstadoLlamada",
+    "EstadoProtocolo",
     "ResultadoAviso",
     "ResultadoCompania",
     "cargar_config",
     "crear_demo",
     "llamada_lanzada",
+    "protocolo_terminado",
 ]
 
 VARIABLES_OBLIGATORIAS = (
@@ -81,6 +84,7 @@ MENSAJE_SESION_CADUCADA = (
 _ERRORES_AWS = (ClientError, BotoCoreError, OSError)
 _ERRNO_SESION = (errno.EROFS, errno.EACCES)
 FASES_SIN_RESULTADO = ("marcando", "en_curso", "sin_cerrar")
+FASES_FINALES = ("terminada", "sin_respuesta", "fallida", "sin_cerrar")
 _HTTPS = re.compile(r"^https://[^\s/]+")
 
 _SQL_ALERTA = (
@@ -88,6 +92,12 @@ _SQL_ALERTA = (
     "(id, person_id, rule_id, severity, opened_at, explanation, detail) "
     "VALUES (CAST(:id AS uuid), CAST(:person_id AS uuid), 'watch_alarm', "
     "'critical', now(), CAST(:explanation AS jsonb), CAST(:detail AS jsonb))"
+)
+_SQL_ALERTA_PROTOCOLO = (
+    "INSERT INTO callbot.callbot_open_alert "
+    "(id, person_id, rule_id, severity, opened_at, explanation, detail) "
+    "VALUES (CAST(:id AS uuid), CAST(:person_id AS uuid), :rule_id, :severity, "
+    "now(), CAST(:explanation AS jsonb), CAST(:detail AS jsonb))"
 )
 # La hora sale de la base (no del portátil), un minuto antes para absorber el
 # desfase; `GREATEST` evita caer por debajo de las 09:00 (el lanzador la descarta).
@@ -126,15 +136,30 @@ _SQL_BORRAR_CHECKIN = (
 # y `requested_at` son `timestamptz`), así que no depende de zonas horarias ni
 # del reloj del portátil.
 MINUTOS_SIN_CERRAR = 10
-_COLUMNAS_LLAMADA = (
-    "SELECT id, outcome, error_code, answered_at, ended_at, acknowledged_at, "
+_CAMPOS_LLAMADA = (
+    "id, outcome, error_code, answered_at, ended_at, acknowledged_at, "
     "(ended_at IS NULL AND COALESCE(answered_at, requested_at) < now() - "
-    f"interval '{MINUTOS_SIN_CERRAR} minutes') AS sin_cerrar "
-    "FROM callbot.callbot_call WHERE "
+    f"interval '{MINUTOS_SIN_CERRAR} minutes') AS sin_cerrar"
 )
+_COLUMNAS_LLAMADA = f"SELECT {_CAMPOS_LLAMADA} FROM callbot.callbot_call WHERE "
+# El aviso al familiar y la llamada a la persona comparten `alert_id`: cada
+# consulta filtra por `purpose` para no confundirlas.
 _SQL_LLAMADA_ALERTA = (
     _COLUMNAS_LLAMADA
-    + "alert_id = CAST(:alert_id AS uuid) ORDER BY requested_at DESC LIMIT 1"
+    + "alert_id = CAST(:alert_id AS uuid) AND purpose = 'alert_notice' "
+    + "ORDER BY requested_at DESC LIMIT 1"
+)
+_PROPOSITOS_SQL = ", ".join(f"'{p}'" for p in PROPOSITOS_PROTOCOLO)
+_SQL_LLAMADA_PROTOCOLO = (
+    f"SELECT {_CAMPOS_LLAMADA}, purpose, protocol_exit, escalation, escalated_at, "
+    "human_validation_required, emergency_recommended "
+    "FROM callbot.callbot_call WHERE alert_id = CAST(:alert_id AS uuid) "
+    f"AND purpose IN ({_PROPOSITOS_SQL}) ORDER BY requested_at DESC LIMIT 1"
+)
+_SQL_LLAMADA_HIJA = (
+    _COLUMNAS_LLAMADA
+    + "parent_call_id = CAST(:parent_call_id AS uuid) AND purpose = 'alert_notice' "
+    + "ORDER BY requested_at DESC LIMIT 1"
 )
 _SQL_LLAMADA_CHECKIN = (
     _COLUMNAS_LLAMADA
@@ -234,6 +259,19 @@ class EstadoLlamada:
     codigo_error: str | None
 
 
+@dataclass(frozen=True)
+class EstadoProtocolo:
+    """Llamada a la persona en un protocolo: estado, salida y aviso decidido."""
+
+    llamada: EstadoLlamada
+    proposito: str
+    salida: str | None
+    escalado: str | None
+    escalado_ya: bool
+    validacion_humana: bool
+    emergencias: bool
+
+
 def _fase(fila: Mapping[str, Any]) -> str:
     """Traduce las columnas de `callbot_call` a una fase legible."""
     resultado = fila.get("outcome")
@@ -261,6 +299,27 @@ def _segundos(inicio: object, fin: object) -> int | None:
 
 def _ahora_madrid() -> datetime:
     return datetime.now(ZONA_MADRID)
+
+
+def _protocolo(codigo: str) -> Protocolo:
+    for protocolo in PROTOCOLOS:
+        if protocolo.codigo == codigo:
+            return protocolo
+    raise ErrorDemo("Protocolo no válido.")
+
+
+def _estado_de(filas: list[dict[str, Any]]) -> EstadoLlamada | None:
+    """Primera fila de `callbot_call` convertida en estado para enseñar."""
+    if not filas:
+        return None
+    fila = filas[0]
+    return EstadoLlamada(
+        call_id=str(fila.get("id", "")),
+        fase=_fase(fila),
+        reconocida=bool(fila.get("acknowledged_at")),
+        duracion_s=_segundos(fila.get("answered_at"), fila.get("ended_at")),
+        codigo_error=fila.get("error_code"),
+    )
 
 
 def _param(nombre: str, valor: str, *, uuid: bool = False) -> dict[str, Any]:
@@ -391,6 +450,23 @@ class Demo:
         )
         return ResultadoAviso(alert_id, self._post_aviso(alert_id))
 
+    def lanzar_protocolo(self, persona: Persona, codigo: str) -> ResultadoAviso:
+        """Abre la alerta simulada de P2, P3 o P4 y pide el aviso a la API."""
+        protocolo = _protocolo(codigo)
+        alert_id = self._nuevo_id()
+        self._sql(
+            _SQL_ALERTA_PROTOCOLO,
+            [
+                _param("id", alert_id, uuid=True),
+                _param("person_id", persona.mayor_id, uuid=True),
+                _param("rule_id", protocolo.rule_id),
+                _param("severity", protocolo.severity),
+                _param("explanation", json.dumps({"reason": protocolo.motivo})),
+                _param("detail", json.dumps(dict(protocolo.detail))),
+            ],
+        )
+        return ResultadoAviso(alert_id, self._post_aviso(alert_id))
+
     def _post_aviso(self, alert_id: str) -> int:
         """`POST {API}/avisos`; devuelve el estado HTTP (202 si se aceptó)."""
         peticion = urllib.request.Request(
@@ -502,16 +578,41 @@ class Demo:
             filas = self._sql(
                 _SQL_LLAMADA_CHECKIN, [_param("person_id", persona.mayor_id, uuid=True)]
             )
-        if not filas:
+        return _estado_de(filas)
+
+    def estado_protocolo(self, alert_id: str) -> EstadoProtocolo | None:
+        """Llamada a la persona del protocolo de esa alerta, si ya existe."""
+        filas = self._sql(
+            _SQL_LLAMADA_PROTOCOLO, [_param("alert_id", alert_id, uuid=True)]
+        )
+        llamada = _estado_de(filas)
+        if llamada is None:
             return None
         fila = filas[0]
-        return EstadoLlamada(
-            call_id=str(fila.get("id", "")),
-            fase=_fase(fila),
-            reconocida=bool(fila.get("acknowledged_at")),
-            duracion_s=_segundos(fila.get("answered_at"), fila.get("ended_at")),
-            codigo_error=fila.get("error_code"),
+        return EstadoProtocolo(
+            llamada=llamada,
+            proposito=str(fila.get("purpose", "")),
+            salida=fila.get("protocol_exit") or None,
+            escalado=fila.get("escalation") or None,
+            escalado_ya=bool(fila.get("escalated_at")),
+            validacion_humana=bool(fila.get("human_validation_required")),
+            emergencias=bool(fila.get("emergency_recommended")),
         )
+
+    def estado_aviso_familiar(
+        self, alert_id: str, llamada_madre: str | None
+    ) -> EstadoLlamada | None:
+        """Aviso al familiar: la fila hija de la llamada a la persona o, si no la
+        hubo (aviso directo), el aviso de la alerta."""
+        if llamada_madre is None:
+            filas = self._sql(
+                _SQL_LLAMADA_ALERTA, [_param("alert_id", alert_id, uuid=True)]
+            )
+        else:
+            filas = self._sql(
+                _SQL_LLAMADA_HIJA, [_param("parent_call_id", llamada_madre, uuid=True)]
+            )
+        return _estado_de(filas)
 
     def observaciones(self, call_id: str) -> list[dict[str, Any]]:
         """Observaciones guardadas en la llamada (indicador y valor)."""
@@ -542,6 +643,15 @@ def llamada_lanzada(
     return estado.fase in FASES_SIN_RESULTADO and (
         estado.fase == "sin_cerrar" or caducado
     )
+
+
+def protocolo_terminado(estado: EstadoProtocolo | None, familiar_lanzado: bool) -> bool:
+    """True si ya no queda nada que ver: persona atendida y aviso hecho (o sin él)."""
+    if estado is None or estado.llamada.fase not in FASES_FINALES:
+        return False
+    if estado.escalado == "none":
+        return True
+    return estado.escalado_ya and familiar_lanzado
 
 
 def crear_demo(config: Config) -> Demo:

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import acciones
+import protocolos
 import pytest
 
 BBDD = Path(__file__).resolve().parents[3] / "vita-aws-infra-callbot" / "docs" / "bbdd"
@@ -78,3 +79,34 @@ def test_la_lista_de_columnas_no_se_ha_quedado_vieja() -> None:
     for columnas in COLUMNAS_USADAS.values():
         for columna in columnas.split():
             assert re.search(rf"\b{columna}\b", sql), columna
+
+
+# -- Columnas de la 0015 (protocolos) ---------------------------------------
+
+COLUMNAS_PROTOCOLOS = (
+    "protocol_exit escalation escalated_at human_validation_required "
+    "emergency_recommended parent_call_id"
+).split()
+
+
+def test_las_columnas_de_protocolos_se_usan_en_las_consultas() -> None:
+    sql = _sql_de_acciones()
+
+    for columna in COLUMNAS_PROTOCOLOS:
+        assert re.search(rf"\b{columna}\b", sql), columna
+
+
+def test_la_0015_crea_las_columnas_y_los_purpose_de_protocolos() -> None:
+    ficheros = sorted(BBDD.glob("0015_*.sql"))
+    if not ficheros:
+        pytest.skip("La migración 0015 aún no está integrada en el repo de infra.")
+    sql = "\n".join(
+        linea
+        for linea in ficheros[0].read_text(encoding="utf-8").splitlines()
+        if not linea.lstrip().startswith("--")
+    )
+
+    for columna in COLUMNAS_PROTOCOLOS:
+        assert re.search(rf"\b{columna}\b", sql), columna
+    for proposito in protocolos.PROPOSITOS_PROTOCOLO:
+        assert proposito in sql

@@ -9,11 +9,22 @@ from acciones import (
     Demo,
     ErrorDemo,
     EstadoLlamada,
+    EstadoProtocolo,
     cargar_config,
     crear_demo,
     llamada_lanzada,
+    protocolo_terminado,
 )
 from personas import PERSONAS, Persona, fichas_de, persona_por_etiqueta
+from protocolos import (
+    HITO_AVISO,
+    HITO_COMPANIA,
+    HITOS,
+    Protocolo,
+    protocolo_por_hito,
+    texto_escalado,
+    texto_salida,
+)
 
 REFRESCO_S = 3
 ENFRIAMIENTO_S = 60
@@ -21,14 +32,8 @@ SONDEO_MAXIMO_S = 600
 # Hito 1: el flujo de aviso de Connect no guarda el resultado, así que pasado
 # este tiempo se deja de sondear y se da la llamada por lanzada.
 SONDEO_AVISO_S = 60
-HITO_AVISO = "Hito 1 · Aviso urgente al familiar"
-HITO_COMPANIA = "Hito 2 · Llamada de compañía"
-EXPLICACION = {
-    HITO_AVISO: "El reloj detecta un SOS o una caída y llamamos al familiar "
-    "para contárselo.",
-    HITO_COMPANIA: "Llamamos a la persona mayor, charla con ella y guardamos "
-    "cómo está.",
-}
+# Sin fila de protocolo pasado este tiempo, el despliegue avisa directamente.
+ESPERA_MODO_DIRECTO_S = 60
 TIPOS = {"SOS": "sos", "Caída": "fall"}
 FASES = {
     "marcando": ("Marcando…", "running"),
@@ -41,6 +46,9 @@ FASES = {
 FASES_FINALES = ("terminada", "sin_respuesta", "fallida", "sin_cerrar")
 LLAMADA_LANZADA = ("Llamada realizada", "complete")
 # No se dice «con éxito»: el flujo de aviso aún no guarda si contestó o pulsó 1.
+AVISO_MODO_DIRECTO = (
+    "El despliegue está en modo de aviso directo (ProtocolosActivos vacío)."
+)
 AVISO_SIN_RESULTADO = (
     "El teléfono del familiar ha sonado. Si contestó y pulsó 1 se verá aquí "
     "en una próxima versión."
@@ -55,6 +63,7 @@ def _demo() -> Demo:
 def _lanzar(persona: Persona, hito: str, tipo: str) -> None:
     """Pulsa «Llamar»: lanza el hito y guarda en sesión lo que hay que seguir."""
     st.session_state.pop("alert_id", None)
+    st.session_state.pop("aviso_visto", None)
     st.session_state["seguimiento"] = None
     st.session_state["terminado"] = False
     if hito == HITO_AVISO:
@@ -62,6 +71,16 @@ def _lanzar(persona: Persona, hito: str, tipo: str) -> None:
         st.session_state["alert_id"] = resultado.alert_id
         _seguir(persona, hito)
         _avisar("success", "Aviso enviado: el familiar va a recibir la llamada.")
+        return
+    protocolo = protocolo_por_hito(hito)
+    if protocolo is not None:
+        resultado = _demo().lanzar_protocolo(persona, protocolo.codigo)
+        st.session_state["alert_id"] = resultado.alert_id
+        _seguir(persona, hito)
+        _avisar(
+            "success",
+            f"Alerta enviada: se va a llamar a {persona.nombre_mayor}.",
+        )
         return
     resultado = _demo().llamar_compania(persona)
     if resultado.lanzada:
@@ -79,6 +98,12 @@ def _avisar(nivel: str, texto: str) -> None:
 def _seguir(persona: Persona, hito: str) -> None:
     st.session_state["seguimiento"] = (persona.etiqueta, hito)
     st.session_state["inicio_sondeo"] = time.monotonic()
+
+
+def _literal(frase: object) -> None:
+    """Frase literal de la persona: texto plano, nunca markdown (enlaces, imágenes)."""
+    if frase:
+        st.text(f"«{frase}»")
 
 
 def _valor(fila: dict[str, Any]) -> object:
@@ -107,8 +132,13 @@ def _limite_sondeo(hito: str) -> int:
     return SONDEO_AVISO_S if hito == HITO_AVISO else SONDEO_MAXIMO_S
 
 
+def _pasado(limite_s: float) -> bool:
+    """True si desde que se lanzó el seguimiento han pasado más de `limite_s`."""
+    return time.monotonic() - st.session_state["inicio_sondeo"] > limite_s
+
+
 def _sondeo_caducado(hito: str) -> bool:
-    return time.monotonic() - st.session_state["inicio_sondeo"] > _limite_sondeo(hito)
+    return _pasado(_limite_sondeo(hito))
 
 
 def _guardado(call_id: str) -> tuple[int, bool]:
@@ -121,14 +151,14 @@ def _guardado(call_id: str) -> tuple[int, bool]:
         st.markdown("**Observaciones**")
         for fila in observaciones:
             st.write(f"`{fila.get('indicator_code')}` → {_valor(fila)}")
-            if fila.get("verbatim"):
-                st.caption(f"«{fila['verbatim']}»")
+            _literal(fila.get("verbatim"))
         if not observaciones:
             st.caption("Todavía nada.")
     with derecha:
         st.markdown("**Señales de riesgo**")
         for fila in senales:
-            st.warning(f"{fila.get('kind')}: «{fila.get('verbatim')}»")
+            st.warning(f"Señal de riesgo: {fila.get('kind')}")
+            _literal(fila.get("verbatim"))
         if not senales:
             st.caption("Ninguna.")
     if resumen:
@@ -136,10 +166,89 @@ def _guardado(call_id: str) -> tuple[int, bool]:
     return len(observaciones), bool(resumen)
 
 
+def _guardado_carril(call_id: str) -> None:
+    """Observaciones (con la frase literal) y señales de riesgo de la persona."""
+    for fila in _demo().observaciones(call_id):
+        st.write(f"`{fila.get('indicator_code')}` → {_valor(fila)}")
+        _literal(fila.get("verbatim"))
+    for fila in _demo().senales_de_riesgo(call_id):
+        st.warning(f"Señal de riesgo: {fila.get('kind')}")
+        _literal(fila.get("verbatim"))
+
+
+def _carril_persona(persona: Persona, estado: EstadoProtocolo | None) -> None:
+    """Carril «Llamada a {persona}»: estado, respuestas, salida y avisos."""
+    st.markdown(f"**Llamada a {persona.nombre_mayor}**")
+    if estado is None:
+        st.status("Esperando a que se registre la llamada…", state="running")
+        return
+    etiqueta, situacion = FASES[estado.llamada.fase]
+    with st.status(etiqueta, state=situacion, expanded=True):
+        _guardado_carril(estado.llamada.call_id)
+        st.metric("Salida", texto_salida(estado.proposito, estado.salida))
+        st.metric("Aviso decidido", texto_escalado(estado.escalado))
+        if estado.validacion_humana:
+            st.warning("Validación humana: la hace el familiar.")
+        if estado.emergencias:
+            st.error(
+                "Emergencias recomendadas (112). No se llama: solo queda registrado."
+            )
+        if estado.llamada.codigo_error:
+            st.error(f"Código de error: {estado.llamada.codigo_error}")
+
+
+def _carril_familiar(persona: Persona, familiar: EstadoLlamada | None) -> bool:
+    """Carril «Aviso a {familiar}»; devuelve True si la llamada ya se da por lanzada."""
+    st.markdown(f"**Aviso a {persona.nombre_familiar}**")
+    if familiar is None:
+        st.caption("Todavía no hay aviso al familiar.")
+        return False
+    visto = st.session_state.setdefault("aviso_visto", time.monotonic())
+    lanzada = llamada_lanzada(
+        es_aviso=True,
+        estado=familiar,
+        caducado=time.monotonic() - visto > SONDEO_AVISO_S,
+    )
+    etiqueta, situacion = LLAMADA_LANZADA if lanzada else FASES[familiar.fase]
+    with st.status(etiqueta, state=situacion, expanded=True):
+        if lanzada:
+            st.caption(AVISO_SIN_RESULTADO)
+        if familiar.codigo_error:
+            st.error(f"Código de error: {familiar.codigo_error}")
+    return lanzada
+
+
+def _pintar_protocolo(persona: Persona, protocolo: Protocolo) -> bool:
+    """Dibuja los dos carriles; devuelve True si ya no hay nada que seguir."""
+    alert_id = st.session_state["alert_id"]
+    try:
+        estado = _demo().estado_protocolo(alert_id)
+        madre = estado.llamada.call_id if estado else None
+        familiar = _demo().estado_aviso_familiar(alert_id, madre)
+        # Sin fila de protocolo al minuto: el despliegue avisa directamente.
+        directo = estado is None and _pasado(ESPERA_MODO_DIRECTO_S)
+        if directo:
+            st.warning(AVISO_MODO_DIRECTO)
+        izquierda, derecha = st.columns(2)
+        with izquierda:
+            _carril_persona(persona, estado)
+        with derecha:
+            lanzada = _carril_familiar(persona, familiar)
+    except ErrorDemo as error:
+        st.error(str(error))
+        return False
+    if estado is None:
+        return directo and lanzada
+    return protocolo_terminado(estado, lanzada)
+
+
 def _pintar_estado() -> bool:
     """Dibuja el estado de la llamada; devuelve True si ya no hay nada que seguir."""
     etiqueta, hito = st.session_state["seguimiento"]
     persona = persona_por_etiqueta(etiqueta)
+    protocolo = protocolo_por_hito(hito)
+    if protocolo is not None:
+        return _pintar_protocolo(persona, protocolo)
     try:
         estado = _demo().estado_llamada(
             persona, alert_id=st.session_state.get("alert_id")
@@ -227,10 +336,10 @@ def main() -> None:
         st.stop()
     izquierda, derecha = st.columns(2)
     etiqueta = izquierda.selectbox("¿A quién llamamos?", [p.etiqueta for p in PERSONAS])
-    hito = derecha.selectbox("Hito", list(EXPLICACION))
+    hito = derecha.selectbox("Hito", list(HITOS))
     persona = persona_por_etiqueta(etiqueta)
     _pintar_fichas(persona)
-    st.caption(EXPLICACION[hito])
+    st.caption(HITOS[hito])
     tipo = "sos"
     if hito == HITO_AVISO:
         eleccion = st.radio("¿Qué ha pasado?", list(TIPOS), horizontal=True)
@@ -238,6 +347,11 @@ def main() -> None:
         st.caption(
             f"Se avisará a {persona.nombre_familiar}, "
             f"familiar de {persona.nombre_mayor}."
+        )
+    elif protocolo_por_hito(hito) is not None:
+        st.caption(
+            f"Se llamará a {persona.nombre_mayor} y, si hace falta, se avisará a "
+            f"{persona.nombre_familiar}."
         )
     else:
         st.caption(f"Hablará con {persona.nombre_mayor}.")
