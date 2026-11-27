@@ -38,8 +38,8 @@ def test_iniciar_usted_saluda_y_pregunta() -> None:
     turno = iniciar("Carmen", Trato.USTED)
 
     assert turno.texto_a_decir == (
-        "Hola, Carmen. Le llama el asistente automático de VitaPlus para saber "
-        "qué tal está. ¿Qué tal se encuentra hoy?"
+        "Qué bien oírle, Carmen. Le llamo para saber qué tal está. "
+        "¿Qué tal se encuentra hoy?"
     )
     assert turno.estado == EstadoCheckin(Paso.ANIMO_HOY, 0)
     assert not turno.terminado
@@ -51,8 +51,8 @@ def test_iniciar_tu() -> None:
     turno = iniciar("Carmen", Trato.TU)
 
     assert turno.texto_a_decir == (
-        "Hola, Carmen. Te llama el asistente automático de VitaPlus para saber "
-        "qué tal estás. ¿Qué tal te encuentras hoy?"
+        "Qué bien oírte, Carmen. Te llamo para saber qué tal estás. "
+        "¿Qué tal te encuentras hoy?"
     )
 
 
@@ -70,7 +70,7 @@ def test_avanzar_rechaza_nombre_invalido() -> None:
 
 
 def test_nombre_se_recorta() -> None:
-    assert "Hola, Carmen." in iniciar("  Carmen ", Trato.USTED).texto_a_decir
+    assert "Qué bien oírle, Carmen." in iniciar("  Carmen ", Trato.USTED).texto_a_decir
 
 
 def test_recorrido_completo_con_comida() -> None:

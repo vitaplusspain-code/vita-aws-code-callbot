@@ -19,7 +19,7 @@ def test_recorrido_completo(
 
     salida = capsys.readouterr().out
     assert codigo == 0
-    assert "Hola, Carmen. Le llama el asistente automático" in salida
+    assert "Qué bien oírle, Carmen. Le llamo para saber" in salida
     assert "Hasta mañana." in salida
     assert "animo_hoy=bien" in salida
     assert "animo_semana=regular" in salida
@@ -37,7 +37,7 @@ def test_recorrido_con_riesgo_y_tuteo(
 
     salida = capsys.readouterr().out
     assert codigo == 0
-    assert "Hola, Luis. Te llama" in salida
+    assert "Qué bien oírte, Luis. Te llamo" in salida
     assert "Si es una urgencia, cuelga y llama al 112" in salida
     assert "Señal de riesgo: fall" in salida
     assert "me he caído" in salida
