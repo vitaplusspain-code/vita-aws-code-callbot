@@ -9,6 +9,8 @@ __all__ = [
     "NEGACIONES",
     "NEXOS",
     "PALABRAS_VACIAS",
+    "VOCATIVOS",
+    "comio_poco",
     "limpiar_comida",
     "plato_claro",
 ]
@@ -29,8 +31,20 @@ PALABRAS_VACIAS = frozenset(
         "digo",
         "verdad",
         "gracias",
+        "muy",
+        "poquito",
+        "poquita",
     }
 )
+# Trato cariñoso al final o al principio de la frase («lentejas, hija»): no es plato.
+VOCATIVOS = frozenset(
+    {
+        "hija", "hijo", "hijita", "hijito", "carino", "mujer", "hombre", "guapa",
+        "guapo", "bonita", "bonito", "maja", "majo", "chica", "chico", "amor",
+        "nena", "nene", "senor", "senora", "cielo",
+    }
+)  # fmt: skip
+_POSESIVOS = frozenset({"mia", "mio"})  # «hija mía»
 # Relleno que solo se quita al principio, porque al final o dentro es contenido
 # («sopa poco», «caldo claro»).
 INICIALES = frozenset({"claro", "que", "poco", "bueno"})
@@ -93,6 +107,7 @@ def limpiar_comida(texto: str) -> str | None:
         p for p in _PALABRA.findall(texto) if normalizar(p) not in PALABRAS_VACIAS
     ]
     palabras = _sin_repetidas(palabras)
+    palabras = _sin_vocativos(palabras)
     if not _empieza_con_contenido(palabras):
         while palabras and normalizar(palabras[0]) in NEXOS | INICIALES | EXTREMOS:
             palabras.pop(0)
@@ -101,9 +116,32 @@ def limpiar_comida(texto: str) -> str | None:
     return " ".join(palabras) or None
 
 
+def _sin_vocativos(palabras: list[str]) -> list[str]:
+    """Quita los vocativos de los extremos («hija», «hija mía»)."""
+    resultado = list(palabras)
+    while resultado and normalizar(resultado[0]) in VOCATIVOS:
+        resultado.pop(0)
+    while resultado and normalizar(resultado[-1]) in VOCATIVOS | _POSESIVOS:
+        resultado.pop()
+    return resultado
+
+
 def _empieza_con_contenido(palabras: list[str]) -> bool:
     inicio = tuple(normalizar(p) for p in palabras[:2])
     return inicio in _ARRANQUES_CONTENIDO
+
+
+# «un poco de sopa» es una forma de hablar, no un matiz de cantidad.
+# «Hace poco» (tiempo) tampoco lo es: lo filtran los lookbehind.
+_POCO = re.compile(
+    r"\b(?:(?<!hace )(?<!hace un )(?<!hace muy )(?:poquit[oa]|poco)(?! de\b)"
+    r"|poca cosa|casi nada|apenas)\b"
+)
+
+
+def comio_poco(texto: str) -> bool:
+    """Indica si dice que ha comido poco («muy poquito», «casi nada»)."""
+    return _POCO.search(normalizar(texto)) is not None
 
 
 def _singular(palabra: str) -> str:
