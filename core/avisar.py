@@ -59,15 +59,25 @@ class Resultado(StrEnum):
     YA_AVISADA = "ya_avisada"
     FALLO_CANAL = "fallo_canal"
     FALLO_CANAL_SIN_REGISTRO = "fallo_canal_sin_registro"
+    # Modo protocolo (`core/atender_alerta.py`): se llama a la persona.
+    PROTOCOLO_LLAMADA = "protocolo_llamada"
+    PROTOCOLO_LLAMADA_SIN_REGISTRO = "protocolo_llamada_sin_registro"
+    PROTOCOLO_YA_RESERVADA = "protocolo_ya_reservada"
+    INACTIVIDAD_NOCTURNA = "inactividad_nocturna"
 
 
 @dataclass(frozen=True)
 class Desenlace:
-    """Resultado del aviso con el contacto o el código de error, si los hay."""
+    """Resultado del aviso con el contacto o el código de error, si los hay.
+
+    `motivo_directo` solo lo rellena el modo protocolo: por qué no se llamó a la
+    persona y se avisó directamente al familiar.
+    """
 
     resultado: Resultado
     contact_id: str | None = None
     codigo_error: str | None = None
+    motivo_directo: str | None = None
 
 
 def _uuid_nuevo() -> str:
@@ -105,7 +115,17 @@ class ServicioAviso:
         alerta = self.repositorio.alerta_abierta(alert_id)
         if alerta is None:
             return Desenlace(Resultado.NO_ABIERTA)
-        descarte = self._descarte(alerta)
+        return self.avisar_alerta_leida(alerta)
+
+    def avisar_alerta_leida(
+        self, alerta: Alerta, *, omitir_gravedad: bool = False
+    ) -> Desenlace:
+        """Sigue el aviso con la alerta ya leída (recepción ya registrada).
+
+        Con `omitir_gravedad`, la alerta pasa el filtro de gravedad sea cual sea
+        su `severity` (lo usa el modo protocolo para las reglas con protocolo).
+        """
+        descarte = self._descarte(alerta, omitir_gravedad=omitir_gravedad)
         if descarte is not None:
             return Desenlace(descarte)
         destinatario = self.repositorio.contacto_principal(alerta.person_id)
@@ -115,11 +135,13 @@ class ServicioAviso:
             return Desenlace(Resultado.FUERA_LISTA_BLANCA)
         return self._llamar(alerta, destinatario)
 
-    def _descarte(self, alerta: Alerta) -> Resultado | None:
+    def _descarte(
+        self, alerta: Alerta, *, omitir_gravedad: bool = False
+    ) -> Resultado | None:
         """Motivo para no avisar de la alerta, o `None` si hay que avisar."""
         if not es_reciente(alerta, self.reglas):
             return Resultado.ANTIGUA
-        if not es_grave(alerta, self.reglas):
+        if not omitir_gravedad and not es_grave(alerta, self.reglas):
             return Resultado.NO_GRAVE
         if not self.repositorio.tiene_consentimiento(alerta.person_id, PERMISO_AVISOS):
             return Resultado.SIN_CONSENTIMIENTO

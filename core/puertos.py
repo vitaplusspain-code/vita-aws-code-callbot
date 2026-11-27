@@ -1,13 +1,19 @@
 """Puertos del aviso: lo que el dominio necesita de Aurora y del canal de llamada."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from core.alerta import Alerta
 from core.destinatario import Destinatario
 from core.mensaje import MensajeAviso
 
-__all__ = ["CanalAviso", "RepositorioAvisos", "Reserva"]
+__all__ = [
+    "CanalAviso",
+    "RepositorioAlertas",
+    "RepositorioAvisos",
+    "Reserva",
+    "ReservaProtocolo",
+]
 
 
 @dataclass(frozen=True)
@@ -17,6 +23,21 @@ class Reserva:
     call_id: str
     alerta: Alerta
     destinatario: Destinatario
+    version_guion: str
+
+
+@dataclass(frozen=True)
+class ReservaProtocolo:
+    """Fila de `callbot_call` de una llamada de protocolo a la persona.
+
+    `proposito` es el `purpose` (`protocol_fall`...). El teléfono es el móvil
+    del perfil y es un dato personal: no va a los logs.
+    """
+
+    call_id: str
+    alerta: Alerta
+    proposito: str
+    telefono: str = field(repr=False)
     version_guion: str
 
 
@@ -67,4 +88,21 @@ class CanalAviso(Protocol):
 
     def iniciar_llamada(self, destino: str, mensaje: MensajeAviso) -> str:
         """Inicia la llamada y devuelve su identificador; lanza `ErrorCanal`."""
+        ...
+
+
+@runtime_checkable
+class RepositorioAlertas(RepositorioAvisos, Protocol):
+    """`RepositorioAvisos` más lo que necesita la llamada de protocolo."""
+
+    def movil_de_persona(self, person_id: str) -> str | None:
+        """Móvil (E.164) del perfil activo de la persona, si lo tiene."""
+        ...
+
+    def reservar_llamada_protocolo(self, reserva: ReservaProtocolo) -> bool:
+        """Crea la fila de la llamada de protocolo; `False` si ya existía.
+
+        La clave única es `(alert_id, attempt)` entre las filas de protocolo: el
+        MVP solo usa el intento 1, así que equivale a una llamada por alerta.
+        """
         ...

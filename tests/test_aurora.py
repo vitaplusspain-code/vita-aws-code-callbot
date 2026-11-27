@@ -849,8 +849,8 @@ def _constantes_sql() -> dict[str, str]:
     }
 
 
-def test_hay_siete_sentencias_sql() -> None:
-    assert len(_constantes_sql()) == 7
+def test_hay_nueve_sentencias_sql() -> None:
+    assert len(_constantes_sql()) == 9
 
 
 @pytest.mark.parametrize("nombre", sorted(_constantes_sql()))

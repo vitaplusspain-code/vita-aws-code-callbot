@@ -7,11 +7,18 @@ from aws_lambda_powertools import Logger
 
 from adapters.aurora import AuroraAdapter
 from adapters.connect import ConnectAdapter
+from core.atender_alerta import ServicioAlerta
 from core.avisar import Desenlace, ServicioAviso
-from core.errores import DatosInvalidos
-from handlers.config import lista_blanca_desde_entorno, reglas_desde_entorno
+from core.errores import DatosInvalidos, ErrorConfiguracion
+from core.puertos import RepositorioAlertas
+from handlers.config import (
+    VAR_FLUJO_CONVERSACION,
+    lista_blanca_desde_entorno,
+    protocolos_activos,
+    reglas_desde_entorno,
+)
 
-__all__ = ["avisar_alerta", "limpiar_cache", "servicio_aviso"]
+__all__ = ["avisar_alerta", "limpiar_cache", "servicio_alerta", "servicio_aviso"]
 
 logger = Logger(service="callbot")
 
@@ -30,9 +37,36 @@ def servicio_aviso() -> ServicioAviso:
     )
 
 
+@functools.cache
+def servicio_alerta() -> ServicioAlerta:
+    """Crea el servicio del modo protocolo en la primera petición.
+
+    Comparte con `servicio_aviso` el repositorio y la lista blanca. La llamada a
+    la persona usa una segunda instancia de `ConnectAdapter` con el flujo de
+    conversación (`CONNECT_FLUJO_CONVERSACION_ID`).
+    """
+    aviso = servicio_aviso()
+    repositorio = aviso.repositorio
+    if not isinstance(repositorio, RepositorioAlertas):
+        raise ErrorConfiguracion("El repositorio no admite el modo protocolo.")
+    entorno = {
+        **os.environ,
+        "CONNECT_CONTACT_FLOW_ID": os.environ[VAR_FLUJO_CONVERSACION].strip(),
+    }
+    return ServicioAlerta(
+        repositorio=repositorio,
+        canal=ConnectAdapter.desde_entorno(entorno, aviso.lista_blanca),
+        lista_blanca=aviso.lista_blanca,
+        aviso=aviso,
+        reglas=aviso.reglas,
+        protocolos_activos=protocolos_activos(os.environ),
+    )
+
+
 def limpiar_cache() -> None:
-    """Olvida el servicio creado (para tests)."""
+    """Olvida los servicios creados (para tests)."""
     servicio_aviso.cache_clear()
+    servicio_alerta.cache_clear()
 
 
 def avisar_alerta(alert_id: str) -> Desenlace | None:
@@ -42,15 +76,18 @@ def avisar_alerta(alert_id: str) -> Desenlace | None:
     errores se propagan: decide cada entrada qué hacer con ellos.
     """
     try:
-        desenlace = servicio_aviso().avisar(alert_id)
+        if protocolos_activos(os.environ):
+            desenlace = servicio_alerta().atender(alert_id)
+        else:
+            desenlace = servicio_aviso().avisar(alert_id)
     except DatosInvalidos:
         logger.error(
             "aviso_fallido",
             extra={"codigo": DatosInvalidos.codigo, "alert_id": alert_id},
         )
         return None
-    logger.info(
-        "aviso_procesado",
-        extra={"resultado": desenlace.resultado.value, "alert_id": alert_id},
-    )
+    extra = {"resultado": desenlace.resultado.value, "alert_id": alert_id}
+    if desenlace.motivo_directo is not None:
+        extra["motivo_directo"] = desenlace.motivo_directo
+    logger.info("aviso_procesado", extra=extra)
     return desenlace
