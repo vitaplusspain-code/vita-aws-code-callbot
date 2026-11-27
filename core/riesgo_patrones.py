@@ -18,6 +18,9 @@ class TipoRiesgo(StrEnum):
     BREATHING = "breathing"
     FALL = "fall"
     OTHER = "other"
+    # Sin urgencia: lo da la conversación (incidente leve o petición de ayuda),
+    # no el detector; no cierra la llamada ni dice el 112.
+    NEEDS_HELP = "needs_help"
 
 
 _G = r"(?:\w+ ){0,3}"  # hueco de hasta tres palabras

@@ -13,7 +13,7 @@ def _entradas(monkeypatch: pytest.MonkeyPatch, respuestas: list[str]) -> None:
 def test_recorrido_completo(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _entradas(monkeypatch, ["bien", "regular", "sí", "lentejas"])
+    _entradas(monkeypatch, ["bien", "bien", "no", "sí", "lentejas"])
 
     codigo = main([])
 
@@ -22,7 +22,8 @@ def test_recorrido_completo(
     assert "Qué bien oírle, Carmen. Le llamo para saber" in salida
     assert "Hasta mañana." in salida
     assert "animo_hoy=bien" in salida
-    assert "animo_semana=regular" in salida
+    assert "sueno=bien" in salida
+    assert "incidente=no" in salida
     assert "comida_tomada=si" in salida
     assert "que_ha_comido='lentejas'" in salida
     assert "Sin señal de riesgo" in salida
@@ -110,3 +111,52 @@ def test_me_quiero_morir_da_autolesion_y_024(
     salida = capsys.readouterr().out
     assert "Señal de riesgo: self_harm" in salida
     assert "024" in salida
+
+
+def test_regular_con_motivo_guarda_animo_motivo(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _entradas(monkeypatch, ["regular, me duele la rodilla", "bien", "no", "no"])
+
+    main([])
+
+    salida = capsys.readouterr().out
+    assert "animo_hoy=regular" in salida
+    assert "animo_motivo='me duele la rodilla'" in salida
+    assert "Vaya, siento oír eso." in salida
+
+
+def test_mal_sueno_con_motivo_guarda_sueno_motivo(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _entradas(monkeypatch, ["bien", "mal, me despierto con dolor", "no", "no"])
+
+    main([])
+
+    salida = capsys.readouterr().out
+    assert "sueno=mal" in salida
+    assert "sueno_motivo='me despierto con dolor'" in salida
+
+
+def test_con_repregunta_el_simulador_pregunta_una_vez(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _entradas(monkeypatch, ["mal", "me duele la rodilla", "bien", "no", "no"])
+
+    main([])
+
+    salida = capsys.readouterr().out
+    assert salida.count("¿Y eso? ¿Qué le pasa?") == 1
+    assert "animo_motivo='me duele la rodilla'" in salida
+
+
+def test_todo_bien_en_el_simulador_no_repregunta(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _entradas(monkeypatch, ["bien", "bien", "no", "no"])
+
+    main([])
+
+    salida = capsys.readouterr().out
+    assert "¿Y eso?" not in salida
+    assert "no le deja descansar" not in salida

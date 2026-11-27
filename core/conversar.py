@@ -5,7 +5,9 @@ o el estado viene roto: una urgencia nunca se queda sin atender.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from core.checkin import (
     EstadoCheckin,
@@ -23,10 +25,13 @@ from core.puertos_checkin import (
     DatosConversacion,
     RegistroCheckin,
 )
+from core.riesgo import TipoRiesgo
 
 __all__ = [
+    "EVENTO_AYUDA_NO_REGISTRADA",
     "EVENTO_RIESGO_NO_REGISTRADO",
     "ServicioConversacion",
+    "hoy_madrid",
     "turno_de_cierre_error",
 ]
 
@@ -34,6 +39,21 @@ logger = logging.getLogger(__name__)
 
 # Evento fijo para la alarma: hubo una señal de riesgo y no se pudo guardar.
 EVENTO_RIESGO_NO_REGISTRADO = "riesgo_no_registrado"
+# Una señal `needs_help` (sin urgencia) que no se pudo guardar: aviso, no alarma.
+EVENTO_AYUDA_NO_REGISTRADA = "ayuda_no_registrada"
+_MADRID = ZoneInfo("Europe/Madrid")
+
+
+def hoy_madrid(instante: datetime | None = None) -> date:
+    """Fecha en Madrid (la del día de la llamada); `instante` solo para tests.
+
+    Un `instante` sin zona horaria se toma como Madrid.
+    """
+    if instante is None:
+        return datetime.now(_MADRID).date()
+    if instante.tzinfo is None:
+        return instante.date()
+    return instante.astimezone(_MADRID).date()
 
 
 def turno_de_cierre_error(trato: Trato = Trato.USTED) -> Turno:
@@ -56,8 +76,10 @@ class ServicioConversacion:
         contexto: ContextoConversacion,
         registro: RegistroCheckin,
         interprete: Interprete,
+        hoy: Callable[[], date] = hoy_madrid,
     ) -> None:
-        """Guarda los puertos y el intérprete."""
+        """Guarda los puertos, el intérprete y el reloj (fecha de la actividad)."""
+        self._hoy = hoy
         self._contexto = contexto
         self._registro = registro
         self._interprete = interprete
@@ -100,7 +122,9 @@ class ServicioConversacion:
             if not hay_estado(atributos):
                 return self._primer_turno(datos, texto, trato)
             estado = EstadoCheckin.desde_atributos(atributos)
-            return avanzar(estado, texto, self._interprete, datos.nombre, trato)
+            return avanzar(
+                estado, texto, self._interprete, datos.nombre, trato, self._hoy()
+            )
         except Exception as error:  # nunca se pierde la urgencia ni el trato
             logger.warning("turno_fallido: %s", type(error).__name__)
             return _riesgo_o_cierre(texto, trato)
@@ -123,8 +147,12 @@ class ServicioConversacion:
 
         Solo el tipo: nunca la frase ni el nombre.
         """
-        if turno.senal_riesgo is not None:
-            logger.error(
-                EVENTO_RIESGO_NO_REGISTRADO,
-                extra={"tipo_riesgo": turno.senal_riesgo.kind.value},
-            )
+        senal = turno.senal_riesgo
+        if senal is None:
+            return
+        if senal.kind is TipoRiesgo.NEEDS_HELP:
+            logger.warning(EVENTO_AYUDA_NO_REGISTRADA)
+            return
+        logger.error(
+            EVENTO_RIESGO_NO_REGISTRADO, extra={"tipo_riesgo": senal.kind.value}
+        )

@@ -98,6 +98,80 @@ def _interpretar_si_no(texto: str) -> str | None:
     return grupos.pop() if len(grupos) == 1 else None
 
 
+# ---- Sueño -----------------------------------------------------------------
+
+_DORMIR = r"(?:dormido|descansado|duermo|duerma|dormi)"
+# Orden: negaciones y «ni bien ni mal» primero; «mal» fuerte gana a «regular».
+_SUENO_ANTES = (
+    ("regular", re.compile(r"\bni bien ni mal\b")),
+    ("regular", re.compile(rf"\bno (?:he )?{_DORMIR} (?:nada |muy |tan )?mal\b")),
+    ("regular", re.compile(r"\bnada mal\b")),
+    (
+        "mal",
+        re.compile(
+            r"\bno (?:he |he podido |puedo |consigo |logro )?(?:dormir|dormido|dormi"
+            r"|descansar|descansado|descanso|duermo|pegado ojo|conciliar)\b"
+        ),
+    ),
+)
+_POCO_BIEN = re.compile(r"\b(?:nada|poco) bien\b")
+_SUENO_DESPUES = (
+    ("mal", re.compile(r"\b(?:mal|fatal\w*|horrible|pesim\w+)\b")),
+    (
+        "regular",
+        re.compile(
+            r"\b(?:regular|mas o menos|asi asi|a ratos|normal|tirando|"
+            r"me despert\w+|despiert\w+|interrump\w+)\b"
+        ),
+    ),
+    ("mal", re.compile(r"\b(?:poco|poca|insomnio|desvel\w+)\b")),
+    (
+        "bien",
+        re.compile(
+            r"\b(?:bien|genial|estupendamente|perfectamente|de maravilla|"
+            r"como un (?:tronco|liron|bebe)|profundamente|del tiron|"
+            r"de un tiron|descansad[oa]|toda la noche)\b"
+        ),
+    ),
+)
+
+
+def _niega_bien(texto: str) -> bool:
+    """«No muy bien», «nada bien»: la negación no cruza la coma («no, bien»)."""
+    clausulas = [normalizar(c) for c in _CLAUSULAS.split(texto)]
+    return any(_NEGACION_BIEN.search(c) or _POCO_BIEN.search(c) for c in clausulas)
+
+
+def _interpretar_sueno(texto: str) -> str | None:
+    """Reglas propias del sueño; si no encaja, las del ánimo («no hay quejas»)."""
+    normalizado = normalizar(texto)
+    for valor, patron in _SUENO_ANTES:
+        if patron.search(normalizado):
+            return valor
+    if _niega_bien(texto):
+        return "mal"
+    for valor, patron in _SUENO_DESPUES:
+        if patron.search(normalizado):
+            return valor
+    return _interpretar_animo(texto)
+
+
+# ---- Incidentes ------------------------------------------------------------
+
+_NADA = re.compile(
+    r"\b(?:nada|ninguno|ninguna|ningun\w*|todo bien|todo tranquilo|sin novedad|"
+    r"tranquil[oa])\b"
+)
+
+
+def _interpretar_incidente(texto: str) -> str | None:
+    """`si`/`no` como el sí/no; «nada» o «todo bien» también cuentan como `no`."""
+    valor = _interpretar_si_no(texto)
+    if valor is None and _NADA.search(normalizar(texto)):
+        return "no"
+    return valor
+
+
 # ---- Texto libre -----------------------------------------------------------
 
 
@@ -178,6 +252,10 @@ def interpretar_tipo(
     del trato
     if tipo == TipoRespuesta.ANIMO:
         return _interpretar_animo(texto)
+    if tipo == TipoRespuesta.SUENO:
+        return _interpretar_sueno(texto)
+    if tipo == TipoRespuesta.INCIDENTE:
+        return _interpretar_incidente(texto)
     if tipo == TipoRespuesta.SI_NO:
         propio = interpretar_frases(texto, frases_si, frases_no)
         return propio or _interpretar_si_no(texto)

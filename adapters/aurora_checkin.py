@@ -29,12 +29,14 @@ from core.puertos_checkin import DatosConversacion
 from core.riesgo import SenalRiesgo, TipoRiesgo
 from core.tipos import PATRON_UUID, NombrePersona
 
-__all__ = ["ACCION_MENSAJE_112", "AuroraCheckin"]
+__all__ = ["ACCION_MENSAJE_112", "ACCION_SOLO_REGISTRO", "AuroraCheckin"]
 
 logger = logging.getLogger(__name__)
 
 # Lo que hizo el callbot ante la señal de riesgo: dio el mensaje del 112.
 ACCION_MENSAJE_112 = "emergency_message"
+# Señal sin urgencia (`needs_help`): solo se registra, la llamada sigue.
+ACCION_SOLO_REGISTRO = "noted"
 
 _UUID = re.compile(PATRON_UUID)
 _UNA_FILA = 1
@@ -191,11 +193,13 @@ class AuroraCheckin(ClienteDataApi):
     ) -> None:
         """Inserta la señal de riesgo; la autolesión, solo por tipo."""
         frase = "" if senal.kind is TipoRiesgo.SELF_HARM else senal.verbatim
+        sin_urgencia = senal.kind is TipoRiesgo.NEEDS_HELP
+        accion = ACCION_SOLO_REGISTRO if sin_urgencia else ACCION_MENSAJE_112
         parametros = [
             *llamada,
             param_texto("kind", senal.kind.value),
             param_texto("verbatim", frase),
-            param_texto("action_taken", ACCION_MENSAJE_112),
+            param_texto("action_taken", accion),
         ]
         self._exigir_filas(SQL_RIESGO, parametros, *_NINGUNA_O_UNA)
 

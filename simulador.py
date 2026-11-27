@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 from core.checkin import Observacion, Turno, avanzar, iniciar
 from core.checkin_guion import Trato
+from core.conversar import hoy_madrid
 from core.errores import NombreInvalido
 from core.interprete import InterpreteReglas
 
@@ -53,7 +54,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         while not turno.terminado:
             respuesta = input("Tú: ")
-            turno = avanzar(turno.estado, respuesta, interprete, args.nombre, trato)
+            turno = avanzar(
+                turno.estado, respuesta, interprete, args.nombre, trato, hoy_madrid()
+            )
             observaciones.extend(turno.observaciones)
             print(f"Callbot: {turno.texto_a_decir}")
     except (EOFError, KeyboardInterrupt):
