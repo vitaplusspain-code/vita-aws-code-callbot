@@ -65,8 +65,8 @@ def test_el_primer_turno_saluda_y_pregunta() -> None:
 def test_un_turno_normal_avanza_a_la_siguiente_pregunta() -> None:
     respuesta = modulo.handler(_evento("lex-turno.json"), CONTEXTO)
 
-    assert _atributos(respuesta)["checkin_paso"] == "animo_semana"
-    assert "semana" in _mensaje(respuesta)
+    assert _atributos(respuesta)["checkin_paso"] == "sueno"
+    assert "dormido" in _mensaje(respuesta)
 
 
 def test_una_urgencia_cierra_la_llamada_con_el_112() -> None:
@@ -269,8 +269,8 @@ def test_un_fallo_del_log_del_turno_no_descarta_la_respuesta(
 
     respuesta = modulo.handler(_evento("lex-turno.json"), CONTEXTO)
 
-    assert _atributos(respuesta)["checkin_paso"] == "animo_semana"
-    assert "semana" in _mensaje(respuesta)
+    assert _atributos(respuesta)["checkin_paso"] == "sueno"
+    assert "dormido" in _mensaje(respuesta)
 
 
 def test_los_logs_del_core_salen_por_el_logger_del_handler() -> None:

@@ -31,7 +31,7 @@ def _avanzar(estado: EstadoCheckin, texto: str, trato: Trato = Trato.USTED) -> T
 
 
 def test_version_del_guion() -> None:
-    assert VERSION_GUION_CHECKIN == "checkin-v1"
+    assert VERSION_GUION_CHECKIN == "checkin-v2"
 
 
 def test_iniciar_usted_saluda_y_pregunta() -> None:
@@ -77,12 +77,15 @@ def test_recorrido_completo_con_comida() -> None:
     turno = iniciar("Carmen", Trato.USTED)
 
     turno = _avanzar(turno.estado, "Muy bien, gracias")
-    assert turno.texto_a_decir == "¿Y qué tal ha ido la semana?"
+    assert turno.texto_a_decir.startswith("¿Y qué tal ha dormido")
     assert turno.observaciones == (
         Observacion("animo_hoy", "bien", None, "Muy bien, gracias"),
     )
 
-    turno = _avanzar(turno.estado, "regular")
+    turno = _avanzar(turno.estado, "bien")
+    assert turno.texto_a_decir.startswith("¿Ha tenido algún susto")
+
+    turno = _avanzar(turno.estado, "no, nada")
     assert turno.texto_a_decir == "¿Ha comido hoy?"
 
     turno = _avanzar(turno.estado, "Sí, ya he comido")
@@ -206,8 +209,8 @@ def test_no_entendido_tu() -> None:
 def test_segundo_fallo_pasa_a_la_siguiente_sin_observacion() -> None:
     turno = _avanzar(EstadoCheckin(Paso.ANIMO_HOY, 1), "no sé qué decir")
 
-    assert turno.texto_a_decir == "¿Y qué tal ha ido la semana?"
-    assert turno.estado == EstadoCheckin(Paso.ANIMO_SEMANA, 0)
+    assert turno.texto_a_decir.startswith("¿Y qué tal ha dormido")
+    assert turno.estado == EstadoCheckin(Paso.SUENO, 0)
     assert turno.observaciones == ()
 
 
@@ -315,7 +318,7 @@ def test_atributos_ida_y_vuelta() -> None:
     atributos = estado.a_atributos()
 
     assert atributos == {
-        "checkin_version": "checkin-v1",
+        "checkin_version": "checkin-v2",
         "checkin_paso": "comida_tomada",
         "checkin_intentos": "1",
     }
@@ -336,22 +339,22 @@ def test_atributos_extra_de_otros_se_ignoran() -> None:
         {"checkin_version": "v0", "checkin_paso": "animo_hoy", "checkin_intentos": "0"},
         {"checkin_version": "checkin-v1", "checkin_paso": "x", "checkin_intentos": "0"},
         {
-            "checkin_version": "checkin-v1",
+            "checkin_version": "checkin-v2",
             "checkin_paso": "animo_hoy",
             "checkin_intentos": "2",
         },
         {
-            "checkin_version": "checkin-v1",
+            "checkin_version": "checkin-v2",
             "checkin_paso": "animo_hoy",
             "checkin_intentos": "-1",
         },
         {
-            "checkin_version": "checkin-v1",
+            "checkin_version": "checkin-v2",
             "checkin_paso": None,
             "checkin_intentos": "0",
         },
         {
-            "checkin_version": "checkin-v1",
+            "checkin_version": "checkin-v2",
             "checkin_paso": "animo_hoy",
             "checkin_intentos": 0,
         },
@@ -368,7 +371,7 @@ def test_atributos_rotos_dan_error_de_dominio_sin_reflejar(atributos: object) ->
 
 def test_atributos_manipulados_no_se_reflejan_en_el_error() -> None:
     atributos = {
-        "checkin_version": "checkin-v1",
+        "checkin_version": "checkin-v2",
         "checkin_paso": "SECRETO-X",
         "checkin_intentos": "0",
     }

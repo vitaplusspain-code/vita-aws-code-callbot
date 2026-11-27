@@ -96,12 +96,14 @@ def _params_observacion(obs: Observacion, verbatim: str | None = None) -> list[A
     ]
 
 
-def _params_riesgo(tipo: str, verbatim: str) -> list[dict[str, Any]]:
+def _params_riesgo(
+    tipo: str, verbatim: str, accion: str = modulo.ACCION_MENSAJE_112
+) -> list[dict[str, Any]]:
     return [
         *PARAMS_CALL,
         param_texto("kind", tipo),
         param_texto("verbatim", verbatim),
-        param_texto("action_taken", modulo.ACCION_MENSAJE_112),
+        param_texto("action_taken", accion),
     ]
 
 
@@ -301,6 +303,24 @@ def test_riesgo_guarda_el_tipo_y_la_frase() -> None:
         )
 
         stubber.assert_no_pending_responses()
+
+
+def test_needs_help_se_guarda_con_su_frase_y_sin_mensaje_del_112() -> None:
+    frase = "me he golpeado el brazo"
+    senal = SenalRiesgo(TipoRiesgo.NEEDS_HELP, frase)
+    params = _params_riesgo("needs_help", frase, modulo.ACCION_SOLO_REGISTRO)
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _escritura(stubber, modulo.SQL_FICHA, PARAMS_CALL, 1)
+        _escritura(stubber, modulo.SQL_RIESGO, params, 1)
+        _escritura(stubber, modulo.SQL_CONTESTADA, PARAMS_CALL, 1)
+
+        _adaptador(cliente).guardar_turno(
+            CALL_ID, CONTACTO, _turno(Paso.COMIDA, senal=senal)
+        )
+
+        stubber.assert_no_pending_responses()
+    assert modulo.ACCION_SOLO_REGISTRO != modulo.ACCION_MENSAJE_112
 
 
 def test_autolesion_se_guarda_solo_por_tipo_sin_la_frase() -> None:
