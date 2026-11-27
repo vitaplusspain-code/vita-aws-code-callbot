@@ -24,7 +24,7 @@ def test_el_catalogo_es_inmutable() -> None:
 
 
 @pytest.mark.parametrize("caso", list(Caso))
-@pytest.mark.parametrize("fragmento", ["no es una emergencia", "112", "pulse 1"])
+@pytest.mark.parametrize("fragmento", ["no es una emergencia", "112", "pulsa 1"])
 def test_cada_detalle_cumple_los_guardarrailes(caso: Caso, fragmento: str) -> None:
     assert fragmento in _detalle(caso)
 
@@ -57,7 +57,7 @@ def test_cada_detalle_habla_de_su_familiar(caso: Caso) -> None:
     detalle = _detalle(caso)
 
     assert detalle.startswith("Este aviso no es una emergencia. ")
-    assert f"su familiar {PERSONA}" in detalle
+    assert f"tu familiar {PERSONA}" in detalle
 
 
 def test_cada_caso_tiene_un_detalle_distinto() -> None:

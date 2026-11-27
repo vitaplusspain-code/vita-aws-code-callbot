@@ -20,20 +20,20 @@ __all__ = [
 ]
 
 # Se guarda en `callbot_call.script_version`: cambiarla al cambiar los textos.
-VERSION_GUION = "aviso-v3"
+VERSION_GUION = "aviso-v4"
 
 _SALUDO = (
     "Hola, buenas. Soy VITA, la asistente de inteligencia artificial de "
-    "VitaPlus, y le llamo con un aviso para {familiar}. Si es usted, "
-    "pulse 1, por favor."
+    "VitaPlus, y te llamo con un aviso para {familiar}. Si eres tú, "
+    "pulsa 1, por favor."
 )
 _CIERRE = (
-    " Le recomendamos que hable con {persona} lo antes posible. "
-    "Si cree que es una urgencia, llame al 112. "
-    "Si quiere escuchar el mensaje otra vez, pulse 1."
+    " Te recomendamos que hables con {persona} lo antes posible. "
+    "Si crees que es una urgencia, llama al 112. "
+    "Si quieres escuchar el mensaje otra vez, pulsa 1."
 )
 
-FRASE_GENERICA = "Hemos recibido una alerta importante de su familiar {persona}."
+FRASE_GENERICA = "Hemos recibido una alerta importante de tu familiar {persona}."
 
 # Frase por `alert.rule_id`. Se rellena cuando Jaime pase la lista de reglas
 # (duda 2 de la solicitud de la BD v1); hasta entonces todas usan la genérica.
@@ -47,12 +47,12 @@ REGLA_ALARMA_RELOJ = "watch_alarm"
 FRASES_ALARMA_RELOJ: Mapping[str, str] = MappingProxyType(
     {
         "sos": (
-            "Su familiar {persona} acaba de pulsar el botón de emergencia de su reloj."
+            "Tu familiar {persona} acaba de pulsar el botón de emergencia de su reloj."
         ),
-        "fall": "El reloj de su familiar {persona} ha detectado una posible caída.",
+        "fall": "El reloj de tu familiar {persona} ha detectado una posible caída.",
     }
 )
-FRASE_ALARMA_RELOJ = "El reloj de su familiar {persona} ha enviado una alerta."
+FRASE_ALARMA_RELOJ = "El reloj de tu familiar {persona} ha enviado una alerta."
 
 
 def texto_saludo(familiar: str) -> str:
