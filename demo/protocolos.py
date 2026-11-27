@@ -133,6 +133,7 @@ _SALIDAS: dict[str, dict[str, str]] = {
         "unexpected_controlled": "Salida no prevista, pero la tiene controlada",
         "disoriented": "Muestra desorientación",
         "asks_help": "Pide ayuda para volver",
+        "risk": "Señal de urgencia durante la llamada",
         "no_response": "No ha respondido",
     },
 }
