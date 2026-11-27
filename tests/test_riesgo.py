@@ -2,7 +2,12 @@ import unicodedata
 
 import pytest
 
-from core.riesgo import LONGITUD_MAXIMA_VERBATIM, TipoRiesgo, detectar_riesgo
+from core.riesgo import (
+    LONGITUD_MAXIMA_VERBATIM,
+    TipoRiesgo,
+    detectar_riesgo,
+    detectar_riesgos,
+)
 
 F = TipoRiesgo.FALL
 C = TipoRiesgo.CHEST_PAIN
@@ -213,3 +218,11 @@ def test_repr_no_expone_la_frase() -> None:
 
     assert senal is not None
     assert "caído" not in repr(senal)
+
+
+def test_detectar_riesgos_devuelve_todas_las_senales_por_prioridad() -> None:
+    senales = detectar_riesgos("me he caído y me duele el pecho, socorro")
+
+    assert [s.kind.value for s in senales] == ["chest_pain", "fall", "other"]
+    assert detectar_riesgos("buenos días") == ()
+    assert detectar_riesgo("me he caído y me duele el pecho").kind.value == "chest_pain"
