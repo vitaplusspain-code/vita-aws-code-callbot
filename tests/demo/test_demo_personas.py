@@ -5,6 +5,8 @@ from uuid import UUID
 import pytest
 from personas import PERSONAS, fichas_de, persona_por_etiqueta
 
+from core.checkin_guion import Paso
+
 SQL_DEMO = Path(__file__).resolve().parents[2] / "demo" / "datos-demo.sql"
 
 
@@ -103,3 +105,16 @@ def test_el_sql_de_tuteo_solo_actualiza_el_trato_de_los_tres_mayores() -> None:
     assert sentencia.count("CAST(") == 3
     assert "<MOVIL" not in sentencia and "mobile" not in sentencia
     assert "usted" in sql  # la cabecera explica como deshacerlo
+
+
+def test_el_catalogo_de_demo_tiene_todos_los_indicadores_del_checkin() -> None:
+    sql = SQL_DEMO.read_text(encoding="utf-8")
+    en_catalogo = set(
+        re.findall(r"INSERT INTO callbot\.callbot_indicator .*? VALUES \('(\w+)'", sql)
+    )
+    esperados = {p.value for p in Paso if p is not Paso.FIN} | {
+        "soledad",
+        "comida_cantidad",
+    }
+
+    assert esperados <= en_catalogo
