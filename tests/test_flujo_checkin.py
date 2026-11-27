@@ -269,3 +269,14 @@ def test_la_guia_nombra_el_marcador_el_atributo_y_la_voz() -> None:
     assert MARCADOR_ALIAS in guia
     assert f"$.Attributes.{ATRIBUTO_CALL_ID}" in guia
     assert "Lucia" in guia
+
+
+def test_el_cierre_de_error_es_neutro_sin_hasta_manana(acciones: Acciones) -> None:
+    (cierre,) = _de_tipo(acciones, "MessageParticipant")
+    texto = cierre["Parameters"]["Text"]
+
+    for trato in Trato:
+        assert "mañana" not in TEXTOS[trato].cierre_error
+        assert TEXTOS[trato].cierre_error.endswith("Hasta luego.")
+    assert "mañana" not in texto
+    assert texto == TEXTOS[Trato.USTED].cierre_error
