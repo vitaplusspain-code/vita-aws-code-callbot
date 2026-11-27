@@ -16,7 +16,13 @@ from dataclasses import dataclass, field
 from core.normalizar import limpiar_texto, normalizar_con_posiciones
 from core.riesgo_patrones import PATRONES, TipoRiesgo
 
-__all__ = ["LONGITUD_MAXIMA_VERBATIM", "SenalRiesgo", "TipoRiesgo", "detectar_riesgo"]
+__all__ = [
+    "LONGITUD_MAXIMA_VERBATIM",
+    "SenalRiesgo",
+    "TipoRiesgo",
+    "detectar_riesgo",
+    "detectar_riesgos",
+]
 
 LONGITUD_MAXIMA_VERBATIM = 1000
 _MARGEN_PREVIO = 100  # caracteres antes del acierto al recortar un texto largo
@@ -38,12 +44,24 @@ def _recortar(limpio: str, inicio: int) -> str:
     return limpio[desde : desde + LONGITUD_MAXIMA_VERBATIM].strip()
 
 
-def detectar_riesgo(texto: str) -> SenalRiesgo | None:
-    """Devuelve la señal de riesgo si la frase contiene algún disparador."""
+def detectar_riesgos(texto: str) -> tuple[SenalRiesgo, ...]:
+    """Todas las señales presentes, por orden de prioridad (puede ser ninguna).
+
+    Para quien necesita saber si, además de la señal principal, hay otra
+    distinta (el motor de protocolos: una caída no tapa un «socorro»).
+    """
     limpio = limpiar_texto(texto)
     normalizado, posiciones = normalizar_con_posiciones(limpio)
+    senales: list[SenalRiesgo] = []
     for tipo, patron in PATRONES:
         acierto = patron.search(normalizado)
         if acierto is not None:
-            return SenalRiesgo(tipo, _recortar(limpio, posiciones[acierto.start()]))
-    return None
+            inicio = posiciones[acierto.start()]
+            senales.append(SenalRiesgo(tipo, _recortar(limpio, inicio)))
+    return tuple(senales)
+
+
+def detectar_riesgo(texto: str) -> SenalRiesgo | None:
+    """Devuelve la señal de riesgo si la frase contiene algún disparador."""
+    senales = detectar_riesgos(texto)
+    return senales[0] if senales else None

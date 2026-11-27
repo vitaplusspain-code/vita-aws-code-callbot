@@ -95,3 +95,9 @@ class TratoInvalido(ErrorCallbot):
     """La forma de tratamiento (usted o tú) no es válida."""
 
     codigo = "trato_invalido"
+
+
+class ProtocoloInvalido(ErrorCallbot):
+    """Un protocolo (árbol de preguntas) está mal definido: error de programa."""
+
+    codigo = "protocolo_invalido"
