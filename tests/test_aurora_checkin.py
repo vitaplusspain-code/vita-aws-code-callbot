@@ -134,7 +134,7 @@ def test_cumple_los_dos_puertos() -> None:
 )
 def test_todo_sql_va_parametrizado_y_solo_para_checkin_activo(sql: str) -> None:
     assert ":call_id" in sql
-    assert "purpose = 'checkin'" in sql
+    assert "purpose IN ('checkin', 'protocol_fall'" in sql
     assert "ended_at IS NULL" in sql
     assert "connect_contact_id = :contacto_id" in sql
     assert "%s" not in sql
@@ -153,7 +153,10 @@ def test_datos_devuelve_nombre_y_trato() -> None:
     cliente = _cliente()
     with Stubber(cliente) as stubber:
         _lectura(
-            stubber, modulo.SQL_DATOS, PARAMS_CALL, [{"nombre": NOMBRE, "trato": "tu"}]
+            stubber,
+            modulo.SQL_DATOS,
+            PARAMS_CALL,
+            [{"nombre": NOMBRE, "trato": "tu", "proposito": "checkin"}],
         )
 
         datos = _adaptador(cliente).datos(CALL_ID, CONTACTO)
@@ -172,7 +175,7 @@ def test_datos_con_uuid_en_mayusculas_consulta_igual() -> None:
                 param_uuid("call_id", CALL_ID.upper()),
                 param_texto("contacto_id", CONTACTO),
             ],
-            [{"nombre": NOMBRE, "trato": "usted"}],
+            [{"nombre": NOMBRE, "trato": "usted", "proposito": "checkin"}],
         )
 
         datos = _adaptador(cliente).datos(CALL_ID.upper(), CONTACTO)
@@ -208,7 +211,7 @@ def test_datos_con_call_id_que_no_es_uuid_ni_consulta(call_id: str) -> None:
         [{"nombre": "Ana2", "trato": "tu"}],
         [{"nombre": NOMBRE, "trato": "colega"}],
         [{"nombre": NOMBRE}],
-        [{"nombre": NOMBRE, "trato": "tu", "extra": 1}],
+        [{"nombre": NOMBRE, "trato": "tu", "proposito": "checkin", "extra": 1}],
     ],
 )
 def test_datos_mal_formados_lanzan_datos_invalidos(filas: Any) -> None:
@@ -497,7 +500,10 @@ def test_guardar_en_la_llamada_de_otro_contacto_no_escribe_nada() -> None:
 
 
 def test_la_condicion_de_llamada_activa_es_la_misma_en_todo_el_sql() -> None:
-    condicion = "purpose = 'checkin' AND ended_at IS NULL AND connect_contact_id"
+    condicion = (
+        "purpose IN ('checkin', 'protocol_fall', 'protocol_geofence', "
+        "'protocol_inactivity') AND ended_at IS NULL AND connect_contact_id"
+    )
     con_alias = (
         condicion.replace("purpose", "c.purpose")
         .replace("AND ended_at", "AND c.ended_at")

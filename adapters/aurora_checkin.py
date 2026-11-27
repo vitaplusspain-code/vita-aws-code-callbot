@@ -3,7 +3,8 @@
 Lee con quién es la llamada y guarda cada turno por la Data API. Solo usa lo
 que el usuario `callbot` puede leer y escribir (ver
 `propuesta-vistas-y-permisos.sql`). Todo SQL va parametrizado y filtra por
-`purpose = 'checkin'`, `ended_at IS NULL` y `connect_contact_id`: el `call_id`
+`purpose` de conversación (check-in o protocolo), `ended_at IS NULL` y
+`connect_contact_id`: el `call_id`
 llega de un atributo de sesión que no es de confianza, así que solo vale junto
 al contacto del canal. En los logs no va nunca ni el turno ni el nombre.
 """
@@ -24,12 +25,21 @@ from adapters.aurora import (
 )
 from core.checkin import Observacion, Turno
 from core.checkin_guion import VERSION_GUION_CHECKIN, Trato
+from core.conversar_protocolo import accion_de_la_senal
 from core.errores import DatosInvalidos, ErrorBaseDatos
-from core.puertos_checkin import DatosConversacion
+from core.protocolos.catalogo import PROPOSITOS_CON_PROTOCOLO
+from core.protocolos.modelo import Salida
+from core.protocolos.motor import TurnoProtocolo
+from core.puertos_checkin import PROPOSITO_CHECKIN, DatosConversacion
 from core.riesgo import SenalRiesgo, TipoRiesgo
 from core.tipos import PATRON_UUID, NombrePersona
 
-__all__ = ["ACCION_MENSAJE_112", "ACCION_SOLO_REGISTRO", "AuroraCheckin"]
+__all__ = [
+    "ACCION_MENSAJE_112",
+    "ACCION_SOLO_REGISTRO",
+    "PROPOSITOS_DE_CONVERSACION",
+    "AuroraCheckin",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +48,9 @@ ACCION_MENSAJE_112 = "emergency_message"
 # Señal sin urgencia (`needs_help`): solo se registra, la llamada sigue.
 ACCION_SOLO_REGISTRO = "noted"
 
+# `purpose` de las llamadas a la persona que atiende la conversación. Constantes
+# del core, no datos: se pueden escribir en el SQL.
+PROPOSITOS_DE_CONVERSACION = (PROPOSITO_CHECKIN, *sorted(PROPOSITOS_CON_PROTOCOLO))
 _UUID = re.compile(PATRON_UUID)
 _UNA_FILA = 1
 # Una escritura idempotente toca 0 filas (ya estaba) o 1 (se guardó).
@@ -47,17 +60,19 @@ _MENSAJE_RESPUESTA = "Respuesta inesperada de la base de datos."
 _MENSAJE_CALL_ID = "El identificador de llamada no es válido."
 _MENSAJE_CONTACTO = "El identificador de contacto no es válido."
 
-# Una llamada de check-in sin terminar y del contacto del canal. Una sola
+# Una llamada de conversación sin terminar y del contacto del canal. Una sola
 # definición: sin alias (UPDATE) y con alias `c.` (SELECT e INSERT ... SELECT).
+_PROPOSITOS_SQL = ", ".join(f"'{p}'" for p in PROPOSITOS_DE_CONVERSACION)
 _ACTIVA_PLANTILLA = (
-    "{a}purpose = 'checkin' AND {a}ended_at IS NULL "
+    "{a}purpose IN (" + _PROPOSITOS_SQL + ") AND {a}ended_at IS NULL "
     "AND {a}connect_contact_id = :contacto_id"
 )
 _ACTIVA = _ACTIVA_PLANTILLA.format(a="")
 _ACTIVA_C = _ACTIVA_PLANTILLA.format(a="c.")
 
 SQL_DATOS = (
-    "SELECT p.given_name AS nombre, cp.address_form AS trato "
+    "SELECT p.given_name AS nombre, cp.address_form AS trato, "
+    "c.purpose AS proposito "
     f"FROM {ESQUEMA_CALLBOT}.callbot_call c "
     f"JOIN {ESQUEMA_CALLBOT}.callbot_person p ON p.id = c.person_id "
     f"JOIN {ESQUEMA_CALLBOT}.callbot_profile cp ON cp.person_id = p.id "
@@ -101,6 +116,14 @@ SQL_CONTESTADA = (
     "SET answered_at = COALESCE(answered_at, now()) "
     f"WHERE id = :call_id AND {_ACTIVA}"
 )
+# Salida del protocolo: se guarda antes de cerrar, para que no se pierda.
+SQL_SALIDA = (
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET protocol_exit = :protocol_exit, escalation = :escalation, "
+    "human_validation_required = :human_validation_required, "
+    "emergency_recommended = :emergency_recommended "
+    f"WHERE id = :call_id AND {_ACTIVA}"
+)
 SQL_CERRAR = (
     f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
     "SET answered_at = COALESCE(answered_at, now()), "
@@ -115,11 +138,31 @@ class _FilaContexto(BaseModel):
 
     nombre: NombrePersona
     trato: Trato
+    proposito: str
+
+
+def _param_booleano(nombre: str, valor: bool) -> dict[str, Any]:
+    return {"name": nombre, "value": {"booleanValue": valor}}
 
 
 def _parametros(call_id: str, contacto_id: str) -> list[dict[str, Any]]:
     """Parámetros que identifican la llamada y su contacto."""
     return [param_uuid("call_id", call_id), param_texto("contacto_id", contacto_id)]
+
+
+def _version(turno: Turno) -> str:
+    """Versión del guion: la del protocolo, o la del check-in."""
+    if isinstance(turno, TurnoProtocolo):
+        return turno.estado.version
+    return VERSION_GUION_CHECKIN
+
+
+def _accion(turno: Turno, senal: SenalRiesgo) -> str:
+    """Qué hizo el callbot ante la señal (`action_taken`)."""
+    if isinstance(turno, TurnoProtocolo):
+        return accion_de_la_senal(turno)
+    sin_urgencia = senal.kind is TipoRiesgo.NEEDS_HELP
+    return ACCION_SOLO_REGISTRO if sin_urgencia else ACCION_MENSAJE_112
 
 
 class AuroraCheckin(ClienteDataApi):
@@ -140,10 +183,14 @@ class AuroraCheckin(ClienteDataApi):
         if len(filas) > 1:
             raise DatosInvalidos(_MENSAJE_RESPUESTA)
         fila = validar(_FilaContexto, filas[0])
-        return DatosConversacion(nombre=fila.nombre, trato=fila.trato)
+        return DatosConversacion(
+            nombre=fila.nombre, trato=fila.trato, proposito=fila.proposito
+        )
 
     def guardar_turno(self, call_id: str, contacto_id: str, turno: Turno) -> None:
-        """Guarda ficha, riesgo, observaciones y cierre, en ese orden.
+        """Guarda ficha, riesgo, observaciones, salida y cierre, en ese orden.
+
+        La salida solo existe en el turno final de un protocolo.
 
         El riesgo va justo tras la ficha: si algo falla después, ya está
         guardado. Cada sentencia se puede repetir sin duplicar nada; no hay
@@ -158,10 +205,13 @@ class AuroraCheckin(ClienteDataApi):
         self._asegurar_ficha(parametros)
         senal = turno.senal_riesgo
         if senal is not None:
-            self._guardar_riesgo(parametros, senal)
+            self._guardar_riesgo(parametros, senal, _accion(turno, senal))
         sin_frase = senal is not None and senal.kind is TipoRiesgo.SELF_HARM
+        version = _version(turno)
         for observacion in turno.observaciones:
-            self._guardar_observacion(parametros, observacion, sin_frase)
+            self._guardar_observacion(parametros, observacion, sin_frase, version)
+        if isinstance(turno, TurnoProtocolo) and turno.salida is not None:
+            self._guardar_salida(parametros, turno.salida)
         sql = SQL_CERRAR if turno.terminado else SQL_CONTESTADA
         self._exigir_filas(sql, parametros, _UNA_FILA)
 
@@ -175,7 +225,11 @@ class AuroraCheckin(ClienteDataApi):
             raise ErrorBaseDatos(_MENSAJE_RESPUESTA)
 
     def _guardar_observacion(
-        self, llamada: list[dict[str, Any]], obs: Observacion, sin_frase: bool
+        self,
+        llamada: list[dict[str, Any]],
+        obs: Observacion,
+        sin_frase: bool,
+        version: str,
     ) -> None:
         """Inserta una observación; sin la frase si el turno tiene autolesión."""
         parametros = [
@@ -184,17 +238,26 @@ class AuroraCheckin(ClienteDataApi):
             param_texto_o_nulo("value_code", obs.value_code),
             param_texto_o_nulo("value_text", obs.value_text),
             param_texto("verbatim", "" if sin_frase else obs.verbatim),
-            param_texto("question_version", VERSION_GUION_CHECKIN),
+            param_texto("question_version", version),
         ]
         self._exigir_filas(SQL_OBSERVACION, parametros, *_NINGUNA_O_UNA)
 
+    def _guardar_salida(self, llamada: list[dict[str, Any]], salida: Salida) -> None:
+        """Marca la salida del protocolo y su escalado en la llamada."""
+        parametros = [
+            *llamada,
+            param_texto("protocol_exit", salida.codigo),
+            param_texto("escalation", salida.escalado.value),
+            _param_booleano("human_validation_required", salida.validacion_humana),
+            _param_booleano("emergency_recommended", salida.emergencias_si_procede),
+        ]
+        self._exigir_filas(SQL_SALIDA, parametros, _UNA_FILA)
+
     def _guardar_riesgo(
-        self, llamada: list[dict[str, Any]], senal: SenalRiesgo
+        self, llamada: list[dict[str, Any]], senal: SenalRiesgo, accion: str
     ) -> None:
         """Inserta la señal de riesgo; la autolesión, solo por tipo."""
         frase = "" if senal.kind is TipoRiesgo.SELF_HARM else senal.verbatim
-        sin_urgencia = senal.kind is TipoRiesgo.NEEDS_HELP
-        accion = ACCION_SOLO_REGISTRO if sin_urgencia else ACCION_MENSAJE_112
         parametros = [
             *llamada,
             param_texto("kind", senal.kind.value),
