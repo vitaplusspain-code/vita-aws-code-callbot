@@ -5,12 +5,21 @@ Bedrock detrás del mismo puerto, sin tocar el resto.
 """
 
 import re
+from collections.abc import Sequence
+from functools import lru_cache
 from typing import Protocol
 
 from core.checkin_guion import Pregunta, TipoRespuesta, Trato
 from core.normalizar import limpiar_texto, normalizar
 
-__all__ = ["LONGITUD_MAXIMA_TEXTO", "Interprete", "InterpreteReglas"]
+__all__ = [
+    "LONGITUD_MAXIMA_TEXTO",
+    "Interprete",
+    "InterpreteDeTipo",
+    "InterpreteReglas",
+    "interpretar_frases",
+    "interpretar_tipo",
+]
 
 LONGITUD_MAXIMA_TEXTO = 200
 
@@ -97,15 +106,119 @@ def _interpretar_texto(texto: str) -> str | None:
     return limpiar_texto(texto)[:LONGITUD_MAXIMA_TEXTO].rstrip() or None
 
 
+# ---- Vocabulario propio de un nodo ----------------------------------------
+
+
+@lru_cache(maxsize=256)
+def _patron_frase(frase: str) -> re.Pattern[str]:
+    palabras = normalizar(frase).split()
+    cuerpo = " ".join(re.escape(p) for p in palabras)
+    return re.compile(rf"\b{cuerpo}\b")
+
+
+# «todavía no» y «aún no» ya terminan en «no».
+_NEGACION_PREVIA = re.compile(r"\bno (?:ya )?$")
+_SEPARADOR_CLAUSULAS = re.compile(r"[,;.]+")
+
+
+def _aciertos(
+    texto: str, frases: Sequence[str], valor: str
+) -> list[tuple[int, int, str]]:
+    """Aciertos de las frases; un «sí» precedido por «no» no cuenta."""
+    return [
+        (m.start(), m.end(), valor)
+        for frase in frases
+        if normalizar(frase)
+        for m in _patron_frase(frase).finditer(texto)
+        if valor != "si" or not _NEGACION_PREVIA.search(texto[: m.start()])
+    ]
+
+
+def _contenido(menor: tuple[int, int, str], mayor: tuple[int, int, str]) -> bool:
+    cabe = mayor[0] <= menor[0] and menor[1] <= mayor[1]
+    return cabe and (mayor[1] - mayor[0]) > (menor[1] - menor[0])
+
+
+def interpretar_frases(
+    texto: str, frases_si: Sequence[str], frases_no: Sequence[str]
+) -> str | None:
+    """Sí/no solo por las frases propias del nodo (sin «sí» ni «no» sueltos).
+
+    Gana la frase más larga: «no me puedo levantar» manda sobre «me puedo
+    levantar». Se mira cláusula a cláusula (`,;.`): una frase de «sí» precedida
+    por «no», «todavía no» o «aún no» en la misma cláusula no cuenta. Si quedan
+    frases de los dos valores, o ninguna, devuelve `None`.
+    """
+    validos: set[str] = set()
+    for clausula in _SEPARADOR_CLAUSULAS.split(texto):
+        normalizado = normalizar(clausula)
+        aciertos = _aciertos(normalizado, frases_si, "si") + _aciertos(
+            normalizado, frases_no, "no"
+        )
+        validos |= {
+            a[2] for a in aciertos if not any(_contenido(a, otro) for otro in aciertos)
+        }
+    return validos.pop() if len(validos) == 1 else None
+
+
+def interpretar_tipo(
+    tipo: TipoRespuesta,
+    texto: str,
+    trato: Trato,
+    *,
+    frases_si: Sequence[str] = (),
+    frases_no: Sequence[str] = (),
+) -> str | None:
+    """Valor de la respuesta según el tipo; `None` si no se entiende.
+
+    Con frases propias del nodo, estas mandan; si no encajan, se usa el
+    vocabulario general. `trato` no cambia la interpretación (reservado para un
+    intérprete con modelo).
+    """
+    del trato
+    if tipo == TipoRespuesta.ANIMO:
+        return _interpretar_animo(texto)
+    if tipo == TipoRespuesta.SI_NO:
+        propio = interpretar_frases(texto, frases_si, frases_no)
+        return propio or _interpretar_si_no(texto)
+    if tipo == TipoRespuesta.TEXTO_LIBRE:
+        return _interpretar_texto(texto)
+    raise ValueError("tipo de respuesta desconocido")
+
+
+class InterpreteDeTipo(Protocol):
+    """Interpreta por tipo de respuesta y vocabulario del nodo (protocolos)."""
+
+    def interpretar_tipo(
+        self,
+        tipo: TipoRespuesta,
+        texto: str,
+        trato: Trato,
+        *,
+        frases_si: Sequence[str] = (),
+        frases_no: Sequence[str] = (),
+    ) -> str | None:
+        """Como `interpretar_tipo`; si lanza, el motor lo trata como no entendido."""
+        ...
+
+
 class InterpreteReglas:
     """Interpreta con reglas y palabras clave, sin red ni modelos."""
 
     def interpretar(self, pregunta: Pregunta, texto: str, trato: Trato) -> str | None:
         """Devuelve el valor de la respuesta o `None` si no se entiende."""
-        if pregunta.tipo == TipoRespuesta.ANIMO:
-            return _interpretar_animo(texto)
-        if pregunta.tipo == TipoRespuesta.SI_NO:
-            return _interpretar_si_no(texto)
-        if pregunta.tipo == TipoRespuesta.TEXTO_LIBRE:
-            return _interpretar_texto(texto)
-        raise ValueError("tipo de respuesta desconocido")
+        return interpretar_tipo(pregunta.tipo, texto, trato)
+
+    def interpretar_tipo(
+        self,
+        tipo: TipoRespuesta,
+        texto: str,
+        trato: Trato,
+        *,
+        frases_si: Sequence[str] = (),
+        frases_no: Sequence[str] = (),
+    ) -> str | None:
+        """Valor de la respuesta por tipo, con el vocabulario del nodo."""
+        return interpretar_tipo(
+            tipo, texto, trato, frases_si=frases_si, frases_no=frases_no
+        )
