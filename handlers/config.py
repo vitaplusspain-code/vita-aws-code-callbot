@@ -11,12 +11,15 @@ __all__ = [
     "ANTIGUEDAD_POR_DEFECTO_SEGUNDOS",
     "ANTIGUEDAD_TOPE_SEGUNDOS",
     "VAR_ANTIGUEDAD_MAXIMA",
+    "VAR_CONNECT_INSTANCE_ARN",
     "VAR_DEMO_ACTIVA",
+    "VAR_FIN_LLAMADA_ACTIVA",
     "VAR_LISTA_BLANCA",
     "VAR_LLAMADAS_ACTIVAS",
     "VAR_REGLAS_SIEMPRE",
     "aurora_configurada",
     "demo_activa",
+    "fin_llamada_activa",
     "lista_blanca_desde_entorno",
     "llamadas_activas",
     "reglas_desde_entorno",
@@ -25,6 +28,8 @@ __all__ = [
 VAR_LLAMADAS_ACTIVAS = "LLAMADAS_ACTIVAS"
 VAR_LISTA_BLANCA = "LISTA_BLANCA"
 VAR_DEMO_ACTIVA = "DEMO_ACTIVA"
+VAR_CONNECT_INSTANCE_ARN = "CONNECT_INSTANCE_ARN"
+VAR_FIN_LLAMADA_ACTIVA = "FIN_LLAMADA_ACTIVA"
 VAR_ANTIGUEDAD_MAXIMA = "ANTIGUEDAD_MAXIMA_SEGUNDOS"
 VAR_REGLAS_SIEMPRE = "REGLAS_SIEMPRE"
 ANTIGUEDAD_POR_DEFECTO_SEGUNDOS = 900
@@ -104,3 +109,11 @@ def reglas_desde_entorno(entorno: Mapping[str, str]) -> ReglasAviso:
         raise ErrorConfiguracion(
             f"La variable {VAR_REGLAS_SIEMPRE} no es válida."
         ) from None
+
+
+def fin_llamada_activa(entorno: Mapping[str, str]) -> bool:
+    """Indica si el cierre de llamadas por evento está encendido: solo `true`.
+
+    Falla cerrado: cualquier otro valor, o la ausencia, es apagado.
+    """
+    return entorno.get(VAR_FIN_LLAMADA_ACTIVA, "").strip().lower() == "true"

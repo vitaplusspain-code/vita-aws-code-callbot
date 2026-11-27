@@ -13,7 +13,7 @@ def test_paquetes_de_la_arquitectura_hexagonal_se_importan(paquete: str) -> None
 
 
 @pytest.mark.parametrize(
-    "modulo", ["conversar", "puertos_checkin", "checkin", "lanzador"]
+    "modulo", ["conversar", "puertos_checkin", "checkin", "lanzador", "fin_llamada"]
 )
 def test_el_nucleo_de_la_conversacion_no_importa_aws_ni_capas_externas(
     modulo: str,
