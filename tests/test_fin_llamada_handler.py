@@ -7,13 +7,15 @@ from typing import Any
 import pytest
 
 import handlers.fin_llamada as modulo
+from adapters.aurora_escalado import AuroraEscalado
+from adapters.connect import ConnectAdapter
 from core.errores import (
     ErrorBaseDatos,
     ErrorConfiguracion,
     ErrorConnect,
     PropositoDesconocido,
 )
-from core.escalar import IntentosAviso
+from core.escalar import EscaladorDesactivado, IntentosAviso
 from core.fin_llamada import CierreLlamada, Escalada, NivelEscalado, Resultado
 from handlers.config import (
     VAR_CONNECT_INSTANCE_ARN,
@@ -200,7 +202,7 @@ def test_el_escalador_recibe_la_llamada_sin_respuesta(
 ) -> None:
     recibidas: list[Escalada] = []
     monkeypatch.setattr(
-        modulo.EscaladorDesactivado, "escalar", lambda _, e: recibidas.append(e)
+        EscaladorDesactivado, "escalar", lambda _, e: recibidas.append(e)
     )
     modulo.limpiar_cache()
 
@@ -269,7 +271,7 @@ def test_evento_repetido_reescala_si_queda_pendiente(
     repo.pendiente = CierreLlamada(CALL_ID, "protocol_fall", False, None)
     recibidas: list[Escalada] = []
     monkeypatch.setattr(
-        modulo.EscaladorDesactivado, "escalar", lambda _, e: recibidas.append(e)
+        EscaladorDesactivado, "escalar", lambda _, e: recibidas.append(e)
     )
     modulo.limpiar_cache()
 
@@ -298,12 +300,8 @@ def escalado(
     repo.cierre = CierreLlamada(CALL_ID, "protocol_fall", True, None)
     aurora = RepositorioEscaladoFalso()
     canal = CanalFalso()
-    monkeypatch.setattr(
-        modulo.AuroraEscalado, "desde_entorno", classmethod(lambda *_: aurora)
-    )
-    monkeypatch.setattr(
-        modulo.ConnectAdapter, "desde_entorno", classmethod(lambda *_: canal)
-    )
+    monkeypatch.setattr(AuroraEscalado, "desde_entorno", classmethod(lambda *_: aurora))
+    monkeypatch.setattr(ConnectAdapter, "desde_entorno", classmethod(lambda *_: canal))
     modulo.limpiar_cache()
     return aurora, canal
 

@@ -22,10 +22,11 @@ from core.checkin import EstadoCheckin, Turno, turno_de_riesgo_sin_estado
 from core.checkin_guion import TEXTOS, Trato
 from core.conversar import ServicioConversacion, turno_de_cierre_error
 from core.errores import ErrorConfiguracion
-from core.fin_llamada import EscaladorRegistro
+from core.fin_llamada import Escalador
 from core.interprete import InterpreteReglas
 from core.protocolos.motor import TurnoProtocolo
 from handlers.config import aurora_configurada
+from handlers.escalado import EscaladorRoto, construir_escalador
 
 __all__ = ["handler", "limpiar_cache"]
 
@@ -51,6 +52,19 @@ _CLOSE_FIJO: dict[str, Any] = {
 }
 
 
+def _escalador() -> Escalador:
+    """Escalador de la conversación; una mala configuración no rompe a Lex.
+
+    Con el fallo se registra solo el tipo (`escalado_fallido`) y cada intento
+    de escalar vuelve a fallar cerrado; el evento de fin de llamada recoge el aviso.
+    """
+    try:
+        return construir_escalador(os.environ)
+    except ErrorConfiguracion as error:  # el mensaje nombra variables: solo el tipo
+        logger.error("escalado_fallido", extra={"tipo": type(error).__name__})
+        return EscaladorRoto(error)
+
+
 @functools.cache
 def _servicio() -> ServicioConversacion:
     """Crea el servicio en la primera petición (no al importar).
@@ -63,13 +77,13 @@ def _servicio() -> ServicioConversacion:
 
         aurora = AuroraCheckin.desde_entorno(os.environ)
         return ServicioConversacion(
-            aurora, aurora, InterpreteReglas(), escalador=EscaladorRegistro()
+            aurora, aurora, InterpreteReglas(), escalador=_escalador()
         )
     return ServicioConversacion(
         contexto=ContextoEnMemoria.desde_entorno(os.environ),
         registro=RegistroSinPersistencia(),
         interprete=InterpreteReglas(),
-        escalador=EscaladorRegistro(),
+        escalador=_escalador(),
     )
 
 
