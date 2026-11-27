@@ -115,7 +115,7 @@
       "Identifier": "b7e2d1c3-4f5a-4b6c-9d8e-1f2a3b4c5d6e",
       "Type": "MessageParticipant",
       "Parameters": {
-        "Text": "No hemos recibido la confirmación. Disculpe las molestias. Hasta luego."
+        "Text": "No hemos recibido la confirmación. Disculpa las molestias. Hasta luego."
       },
       "Transitions": {
         "NextAction": "6f3e8d2c-9b1a-4d7e-a5f6-3c4b5a6d7e8f",

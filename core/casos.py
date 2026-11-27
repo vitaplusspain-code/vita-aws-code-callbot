@@ -17,15 +17,15 @@ _NO_EMERGENCIA = "Este aviso no es una emergencia. "
 FRASES_CASOS: Mapping[str, str] = MappingProxyType(
     {
         Caso.MEDICACION_7_DIAS.value: (
-            _NO_EMERGENCIA + "El dispensador indica que su familiar {persona} lleva "
+            _NO_EMERGENCIA + "El dispensador indica que tu familiar {persona} lleva "
             "siete días sin registrar la toma de su medicación."
         ),
         Caso.SIN_ACTIVIDAD_HOY.value: (
             _NO_EMERGENCIA
-            + "Hoy no se ha detectado actividad en casa de su familiar {persona}."
+            + "Hoy no se ha detectado actividad en casa de tu familiar {persona}."
         ),
         Caso.SUENO_IRREGULAR.value: (
-            _NO_EMERGENCIA + "Hemos observado que su familiar {persona} ha dormido de "
+            _NO_EMERGENCIA + "Hemos observado que tu familiar {persona} ha dormido de "
             "forma irregular las últimas noches."
         ),
     }

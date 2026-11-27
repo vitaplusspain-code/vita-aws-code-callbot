@@ -44,28 +44,28 @@ def test_el_catalogo_es_inmutable() -> None:
 
 
 def test_la_version_del_guion_es_aviso_v3() -> None:
-    assert VERSION_GUION == "aviso-v3"
+    assert VERSION_GUION == "aviso-v4"
 
 
 def test_el_saludo_es_el_texto_acordado() -> None:
     assert texto_saludo(FAMILIAR) == (
         "Hola, buenas. Soy VITA, la asistente de inteligencia artificial de "
-        "VitaPlus, y le llamo con un aviso para Francisco. Si es usted, "
-        "pulse 1, por favor."
+        "VitaPlus, y te llamo con un aviso para Francisco. Si eres tú, "
+        "pulsa 1, por favor."
     )
 
 
 def test_el_detalle_es_la_frase_y_el_cierre_acordados() -> None:
     assert texto_detalle("regla-desconocida", PERSONA) == (
-        "Hemos recibido una alerta importante de su familiar Carmen. "
-        "Le recomendamos que hable con Carmen lo antes posible. "
-        "Si cree que es una urgencia, llame al 112. "
-        "Si quiere escuchar el mensaje otra vez, pulse 1."
+        "Hemos recibido una alerta importante de tu familiar Carmen. "
+        "Te recomendamos que hables con Carmen lo antes posible. "
+        "Si crees que es una urgencia, llama al 112. "
+        "Si quieres escuchar el mensaje otra vez, pulsa 1."
     )
 
 
 @pytest.mark.parametrize(
-    "fragmento", ["VITA", "inteligencia artificial", "VitaPlus", "pulse 1"]
+    "fragmento", ["VITA", "inteligencia artificial", "VitaPlus", "pulsa 1"]
 )
 def test_el_saludo_se_identifica_y_pide_confirmar_la_identidad(fragmento: str) -> None:
     assert fragmento in texto_saludo(FAMILIAR)
@@ -75,7 +75,7 @@ def test_el_saludo_nombra_al_familiar() -> None:
     assert FAMILIAR in texto_saludo(FAMILIAR)
 
 
-@pytest.mark.parametrize("fragmento", ["112", "pulse 1"])
+@pytest.mark.parametrize("fragmento", ["112", "pulsa 1"])
 def test_cada_detalle_deriva_al_112_y_ofrece_repetir(fragmento: str) -> None:
     for detalle in _detalles():
         assert fragmento in detalle
@@ -171,15 +171,15 @@ def test_las_frases_del_catalogo_solo_usan_el_marcador_persona() -> None:
     [
         (
             "sos",
-            "Su familiar Carmen acaba de pulsar el botón de emergencia de su reloj.",
+            "Tu familiar Carmen acaba de pulsar el botón de emergencia de su reloj.",
         ),
-        ("fall", "El reloj de su familiar Carmen ha detectado una posible caída."),
+        ("fall", "El reloj de tu familiar Carmen ha detectado una posible caída."),
     ],
 )
 def test_watch_alarm_con_tipo_valido_dice_que_ha_pasado(tipo: str, frase: str) -> None:
     detalle = texto_detalle("watch_alarm", PERSONA, tipo_alerta=tipo)
 
-    assert detalle.startswith(frase + " Le recomendamos")
+    assert detalle.startswith(frase + " Te recomendamos")
     assert "112" in detalle
 
 
@@ -187,13 +187,13 @@ def test_watch_alarm_con_tipo_valido_dice_que_ha_pasado(tipo: str, frase: str) -
 def test_watch_alarm_sin_tipo_valido_dice_alerta_del_reloj(tipo: str | None) -> None:
     detalle = texto_detalle("watch_alarm", PERSONA, tipo_alerta=tipo)
 
-    assert detalle.startswith("El reloj de su familiar Carmen ha enviado una alerta.")
+    assert detalle.startswith("El reloj de tu familiar Carmen ha enviado una alerta.")
     assert FRASE_ALARMA_RELOJ.format(persona=PERSONA) in detalle
 
 
 def test_watch_alarm_sin_indicar_tipo_dice_alerta_del_reloj() -> None:
     assert texto_detalle("watch_alarm", PERSONA).startswith(
-        "El reloj de su familiar Carmen ha enviado una alerta."
+        "El reloj de tu familiar Carmen ha enviado una alerta."
     )
 
 
@@ -215,4 +215,4 @@ def test_el_catalogo_de_reglas_manda_sobre_la_alarma_del_reloj() -> None:
 def test_un_nombre_con_llaves_no_se_reinterpreta_en_la_frase_del_reloj() -> None:
     detalle = texto_detalle("watch_alarm", "{persona}", tipo_alerta="sos")
 
-    assert detalle.startswith("Su familiar {persona} acaba de pulsar")
+    assert detalle.startswith("Tu familiar {persona} acaba de pulsar")

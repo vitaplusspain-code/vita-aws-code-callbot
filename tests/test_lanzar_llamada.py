@@ -187,7 +187,7 @@ def test_llama_al_familiar_con_el_mensaje_del_caso(cliente: ClienteFalso) -> Non
     assert llamada["Attributes"] == ATRIBUTOS_ESPERADOS
     assert NOMBRE_FAMILIAR in MENSAJE_ESPERADO.saludo
     assert NOMBRE_PERSONA not in MENSAJE_ESPERADO.saludo
-    assert "pulse 1" in MENSAJE_ESPERADO.saludo
+    assert "pulsa 1" in MENSAJE_ESPERADO.saludo
     assert "112" in MENSAJE_ESPERADO.detalle
 
 

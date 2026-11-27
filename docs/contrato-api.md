@@ -39,9 +39,9 @@ JSON con exactamente estos dos campos (cualquier otro campo se rechaza). Tamaño
 
 | Caso | Qué le cuenta al familiar |
 |---|---|
-| `medicacion_7_dias` | El dispensador indica que su familiar {persona} lleva siete días sin registrar la toma de su medicación. |
-| `sin_actividad_hoy` | Hoy no se ha detectado actividad en casa de su familiar {persona}. |
-| `sueno_irregular` | Hemos observado que su familiar {persona} ha dormido de forma irregular las últimas noches. |
+| `medicacion_7_dias` | El dispensador indica que tu familiar {persona} lleva siete días sin registrar la toma de su medicación. |
+| `sin_actividad_hoy` | Hoy no se ha detectado actividad en casa de tu familiar {persona}. |
+| `sueno_irregular` | Hemos observado que tu familiar {persona} ha dormido de forma irregular las últimas noches. |
 
 Todos los mensajes se presentan como VITA, la asistente de inteligencia artificial de VitaPlus, no dan consejos médicos, recomiendan hablar con la persona y recuerdan llamar al 112 ante una urgencia. El familiar puede pulsar 1 para repetir el mensaje.
 

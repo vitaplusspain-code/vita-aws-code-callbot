@@ -38,7 +38,7 @@ Crea un *Inbound flow* vacío con el nombre `vita-dev-callbot-flujo-aviso` y añ
 | 2 | **Get customer input** (saludo) | Texto a voz definido **dinámicamente** e interpretado como **SSML**, con el atributo definido por el usuario **`saludo`** (`$.Attributes.saludo`). DTMF: tiempo de espera de **8** segundos y una condición **1**. | Pressed 1 → 3. Timeout → 5. Default → 5. Error → 6. |
 | 3 | **Get customer input** (detalle) | Igual que el 2, con el atributo **`detalle`** (`$.Attributes.detalle`). | Pressed 1 → 3 (vuelve a sí mismo). Timeout → 4. Default → 4. Error → 6. |
 | 4 | **Play prompt** | Texto a voz definido a mano, interpretado como texto: `Gracias. Hasta luego.` | Success → 6. Error → 6. |
-| 5 | **Play prompt** | Texto a voz definido a mano, interpretado como texto: `No hemos recibido la confirmación. Disculpe las molestias. Hasta luego.` | Success → 6. Error → 6. |
+| 5 | **Play prompt** | Texto a voz definido a mano, interpretado como texto: `No hemos recibido la confirmación. Disculpa las molestias. Hasta luego.` | Success → 6. Error → 6. |
 | 6 | **Disconnect / hang up** | Sin configuración. | — |
 
 El punto de entrada va al bloque 1. Guarda, publica y copia el identificador como en la opción A.

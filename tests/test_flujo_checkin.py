@@ -183,7 +183,7 @@ def test_el_aviso_inicial_se_identifica_como_vita_ia_y_invita_a_hablar(
     texto = lex["Parameters"]["Text"]
 
     assert texto == (
-        "Hola, soy VITA, tu asistente de inteligencia artificial de VitaPlus. "
+        "Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus. "
         "¿Me oyes bien?"
     )
 
