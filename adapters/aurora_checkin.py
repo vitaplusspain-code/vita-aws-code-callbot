@@ -116,10 +116,12 @@ SQL_CONTESTADA = (
     "SET answered_at = COALESCE(answered_at, now()) "
     f"WHERE id = :call_id AND {_ACTIVA}"
 )
-# Salida del protocolo: se guarda antes de cerrar, para que no se pierda.
+# Salida del protocolo: se guarda antes de cerrar, para que no se pierda. No
+# escribe `escalation`: la reclamación del escalado la escribe junto con
+# `escalated_at` (la restricción de la 0015 exige las dos a la vez).
 SQL_SALIDA = (
     f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
-    "SET protocol_exit = :protocol_exit, escalation = :escalation, "
+    "SET protocol_exit = :protocol_exit, "
     "human_validation_required = :human_validation_required, "
     "emergency_recommended = :emergency_recommended "
     f"WHERE id = :call_id AND {_ACTIVA}"
@@ -243,11 +245,10 @@ class AuroraCheckin(ClienteDataApi):
         self._exigir_filas(SQL_OBSERVACION, parametros, *_NINGUNA_O_UNA)
 
     def _guardar_salida(self, llamada: list[dict[str, Any]], salida: Salida) -> None:
-        """Marca la salida del protocolo y su escalado en la llamada."""
+        """Marca la salida del protocolo y sus banderas (no el escalado)."""
         parametros = [
             *llamada,
             param_texto("protocol_exit", salida.codigo),
-            param_texto("escalation", salida.escalado.value),
             _param_booleano("human_validation_required", salida.validacion_humana),
             _param_booleano("emergency_recommended", salida.emergencias_si_procede),
         ]
