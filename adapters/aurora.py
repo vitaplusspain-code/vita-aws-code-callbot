@@ -10,16 +10,18 @@ from typing import Any, NoReturn, Protocol, Self
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
-from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from core.alerta import Alerta
 from core.destinatario import Destinatario
 from core.errores import DatosInvalidos, ErrorBaseDatos, ErrorConfiguracion
-from core.puertos import Reserva
+from core.puertos import Reserva, ReservaProtocolo
+from core.telefono import TelefonoE164
 
 __all__ = [
     "CODIGOS_AWS_CONOCIDOS",
     "CONFIG_AURORA",
+    "INDICE_PROTOCOLO",
     "ESPERAS_REANUDACION",
     "ESQUEMA_CALLBOT",
     "ESQUEMA_PUBLICO",
@@ -27,6 +29,8 @@ __all__ = [
     "VAR_BASE",
     "VAR_CLUSTER",
     "VAR_SECRETO",
+    "SQL_MOVIL_PERSONA",
+    "SQL_RESERVAR_PROTOCOLO",
     "AuroraAdapter",
     "ClienteDataApi",
     "ErrorUnicidad",
@@ -125,6 +129,21 @@ SQL_RESERVAR_LLAMADA = (
     "ON CONFLICT (alert_id, alert_contact_id, attempt) "
     "WHERE purpose = 'alert_notice' DO NOTHING"
 )
+# Móvil del perfil activo: es a quien llama el modo protocolo.
+SQL_MOVIL_PERSONA = (
+    "SELECT cp.mobile_e164 AS telefono "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_profile cp "
+    "WHERE cp.person_id = :person_id AND cp.active AND cp.mobile_e164 IS NOT NULL"
+)
+# Índice único `(alert_id, attempt)` de las llamadas de protocolo (0015). Su
+# violación es «ya reservada»; cualquier otra (PK, CHECK) es un error.
+INDICE_PROTOCOLO = "callbot_call_protocolo_key"
+SQL_RESERVAR_PROTOCOLO = (
+    f"INSERT INTO {ESQUEMA_CALLBOT}.callbot_call (id, purpose, person_id, alert_id, "
+    "alert_rule_id, alert_severity, phone_e164, phone_kind, script_version) "
+    "VALUES (:call_id, :purpose, :person_id, :alert_id, :rule_id, :severity, "
+    ":phone, 'mobile', :script_version)"
+)
 SQL_REGISTRAR_CONTACTO = (
     f"UPDATE {ESQUEMA_CALLBOT}.callbot_call SET connect_contact_id = :contact_id "
     "WHERE id = :call_id"
@@ -167,6 +186,14 @@ class ErrorUnicidad(ErrorBaseDatos):
         """Guarda el mensaje fijo y la restricción (vacía si no se conoce)."""
         super().__init__(mensaje)
         self.restriccion = restriccion
+
+
+class _FilaMovil(BaseModel):
+    """Fila de `SQL_MOVIL_PERSONA`; el teléfono no se refleja en los errores."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    telefono: TelefonoE164 | None = Field(repr=False)
 
 
 class _FilaConsentimiento(BaseModel):
@@ -367,6 +394,38 @@ class AuroraAdapter(ClienteDataApi):
         if escritas not in (0, _UNA_FILA):
             raise ErrorBaseDatos(_MENSAJE_RESPUESTA)
         return escritas == _UNA_FILA
+
+    def movil_de_persona(self, person_id: str) -> str | None:
+        """Móvil (E.164) del perfil activo de la persona, si lo tiene."""
+        filas = self._leer(SQL_MOVIL_PERSONA, [param_uuid("person_id", person_id)])
+        if not filas:
+            return None
+        if len(filas) > 1:
+            raise DatosInvalidos(_MENSAJE_RESPUESTA)
+        return validar(_FilaMovil, filas[0]).telefono
+
+    def reservar_llamada_protocolo(self, reserva: ReservaProtocolo) -> bool:
+        """Crea la fila de la llamada de protocolo; `False` si ya existía."""
+        alerta = reserva.alerta
+        parametros = [
+            param_uuid("call_id", reserva.call_id),
+            param_texto("purpose", reserva.proposito),
+            param_uuid("person_id", alerta.person_id),
+            param_uuid("alert_id", alerta.alert_id),
+            param_texto("rule_id", alerta.rule_id),
+            param_texto("severity", alerta.severity),
+            param_texto("phone", reserva.telefono),
+            param_texto("script_version", reserva.version_guion),
+        ]
+        try:
+            escritas = self._escribir(SQL_RESERVAR_PROTOCOLO, parametros)
+        except ErrorUnicidad as error:
+            if error.restriccion == INDICE_PROTOCOLO:
+                return False  # otra entrega del mismo aviso reservó antes
+            raise
+        if escritas != _UNA_FILA:
+            raise ErrorBaseDatos(_MENSAJE_RESPUESTA)
+        return True
 
     def registrar_contacto(self, call_id: str, contact_id: str) -> None:
         """Guarda el identificador del contacto que devolvió el canal."""
