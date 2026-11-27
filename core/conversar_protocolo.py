@@ -41,6 +41,7 @@ __all__ = [
     "MARGEN_ESCALADO_MS",
     "ServicioProtocolo",
     "accion_de_la_senal",
+    "escalada_de_salida",
 ]
 
 logger = logging.getLogger(__name__)
@@ -89,14 +90,18 @@ def _mezclado(atributos: Mapping[str, str]) -> bool:
     return any(clave.startswith(_PREFIJO_CHECKIN) for clave in atributos)
 
 
-def _escalada(datos: DatosConversacion, call_id: str, salida: Salida) -> Escalada:
+def escalada_de_salida(
+    datos: DatosConversacion, call_id: str, salida: Salida
+) -> Escalada:
+    """`Escalada` de la salida final: su código y la clave del texto familiar."""
     return Escalada(
         call_id=call_id,
         proposito=datos.proposito,
         resultado=Resultado.ANSWERED,
         sin_conversacion=False,
         nivel=_NIVELES[salida.escalado],
-        codigo_salida=salida.codigo_texto_familiar or salida.codigo,
+        codigo_salida=salida.codigo,
+        codigo_texto_familiar=salida.codigo_texto_familiar,
     )
 
 
@@ -217,6 +222,6 @@ class ServicioProtocolo:
             logger.warning(EVENTO_ESCALADO_DIFERIDO)
             return
         try:
-            self._escalador.escalar(_escalada(datos, call_id, salida))
+            self._escalador.escalar(escalada_de_salida(datos, call_id, salida))
         except Exception as error:  # el fin de llamada recoge lo que falle
             logger.error(EVENTO_ESCALADO_FALLIDO, extra={"tipo": type(error).__name__})

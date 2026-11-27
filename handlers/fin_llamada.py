@@ -21,18 +21,11 @@ from typing import Any
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.logging import utils as logging_utils
 
-from adapters.aurora_escalado import AuroraEscalado
 from adapters.aurora_fin_llamada import AuroraFinLlamada
-from adapters.connect import ConnectAdapter
 from core.errores import ErrorCallbot, ErrorConfiguracion, EventoInvalido
-from core.escalar import EscaladorDesactivado, ServicioEscalado
-from core.fin_llamada import Escalador, ServicioFinLlamada
-from handlers.config import (
-    VAR_CONNECT_INSTANCE_ARN,
-    fin_llamada_activa,
-    lista_blanca_desde_entorno,
-    llamadas_activas,
-)
+from core.fin_llamada import ServicioFinLlamada
+from handlers.config import VAR_CONNECT_INSTANCE_ARN, fin_llamada_activa
+from handlers.escalado import construir_escalador
 
 __all__ = ["handler", "limpiar_cache"]
 
@@ -40,21 +33,6 @@ logger = Logger(service="callbot")
 logging_utils.copy_config_to_registered_loggers(
     source_logger=logger, include={"core", "adapters"}
 )
-
-
-def _escalador() -> Escalador:
-    """Escalador real con `LLAMADAS_ACTIVAS=true`; si no, solo registro.
-
-    Con el interruptor encendido falta alguna variable de Connect, de Aurora o
-    la lista blanca: `ErrorConfiguracion` (falla cerrado, no cae al registro).
-    """
-    if not llamadas_activas(os.environ):
-        return EscaladorDesactivado()
-    return ServicioEscalado(
-        repositorio=AuroraEscalado.desde_entorno(os.environ),
-        canal=ConnectAdapter.desde_entorno(os.environ),
-        lista_blanca=lista_blanca_desde_entorno(os.environ),
-    )
 
 
 @functools.cache
@@ -69,7 +47,7 @@ def _servicio() -> ServicioFinLlamada:
         raise ErrorConfiguracion(f"Falta la variable {VAR_CONNECT_INSTANCE_ARN}.")
     return ServicioFinLlamada(
         repositorio=AuroraFinLlamada.desde_entorno(os.environ),
-        escalador=_escalador(),
+        escalador=construir_escalador(os.environ),
         instancia_arn=instancia,
     )
 
