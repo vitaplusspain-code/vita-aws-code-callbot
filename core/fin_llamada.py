@@ -130,6 +130,9 @@ class Escalada:
 
     El motor de protocolos usa el mismo puerto: `nivel` dice cuánta urgencia y
     `codigo_salida` el código de salida que corresponde (`no_response` aquí).
+    `codigo_texto_familiar` es la clave del texto para el familiar que trae la
+    `Salida` del motor (el bloque de la conversación la rellena); sin ella, el
+    escalador la deriva del propósito y de `codigo_salida`.
     """
 
     call_id: str
@@ -138,6 +141,7 @@ class Escalada:
     sin_conversacion: bool
     nivel: NivelEscalado = NivelEscalado.FAMILY
     codigo_salida: str | None = None
+    codigo_texto_familiar: str | None = None
 
 
 @runtime_checkable

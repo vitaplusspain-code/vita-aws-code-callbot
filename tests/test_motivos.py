@@ -43,8 +43,8 @@ def test_el_catalogo_es_inmutable() -> None:
         FRASES_POR_REGLA["x"] = "otra"  # type: ignore[index]
 
 
-def test_la_version_del_guion_es_aviso_v3() -> None:
-    assert VERSION_GUION == "aviso-v4"
+def test_la_version_del_guion_es_aviso_v5() -> None:
+    assert VERSION_GUION == "aviso-v5"
 
 
 def test_el_saludo_es_el_texto_acordado() -> None:

@@ -55,6 +55,8 @@ _PROTOCOLOS_SQL = ", ".join(f"'{p}'" for p in sorted(PROPOSITOS_PROTOCOLO))
 SQL_PENDIENTE = (
     f"{_COLUMNAS}WHERE connect_contact_id = :contacto_id "
     "AND ended_at IS NOT NULL AND escalated_at IS NULL "
+    # Fila de solo registro (inactividad de noche): nunca se escala.
+    "AND error_code IS DISTINCT FROM 'inactividad_nocturna' "
     f"AND (purpose = 'checkin' OR purpose IN ({_PROTOCOLOS_SQL}))"
 )
 SQL_CERRAR = (

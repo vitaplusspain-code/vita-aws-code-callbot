@@ -5,7 +5,12 @@ from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
 from core.casos import FRASES_CASOS
-from core.motivos import FRASES_POR_REGLA, texto_detalle, texto_saludo
+from core.motivos import (
+    FRASES_POR_REGLA,
+    texto_detalle,
+    texto_detalle_escalado,
+    texto_saludo,
+)
 from core.tipos import Caso
 
 __all__ = [
@@ -13,6 +18,7 @@ __all__ = [
     "MensajeAviso",
     "construir_mensaje_aviso",
     "construir_mensaje_caso",
+    "construir_mensaje_escalado",
     "construir_ssml",
 ]
 
@@ -53,3 +59,15 @@ def construir_mensaje_aviso(
 def construir_mensaje_caso(caso: Caso, persona: str, familiar: str) -> MensajeAviso:
     """Mensaje de un caso de la demo de la fase 1, con el mismo guion de dos partes."""
     return construir_mensaje_aviso(caso.value, persona, familiar, frases=FRASES_CASOS)
+
+
+def construir_mensaje_escalado(
+    codigo_texto: str | None, persona: str, familiar: str, *, urgente: bool
+) -> MensajeAviso:
+    """Mensaje del aviso al familiar tras un protocolo (`FRASES_ESCALADO`)."""
+    return MensajeAviso(
+        saludo=construir_ssml(texto_saludo(familiar)),
+        detalle=construir_ssml(
+            texto_detalle_escalado(codigo_texto, persona, urgente=urgente)
+        ),
+    )
