@@ -318,7 +318,7 @@ class _RdsFalso:
 
 @pytest.fixture
 def rds(monkeypatch: pytest.MonkeyPatch) -> _RdsFalso:
-    falso = _RdsFalso([{"nombre": "Lucía", "trato": "tu"}])
+    falso = _RdsFalso([{"nombre": "Lucía", "trato": "tu", "proposito": "checkin"}])
 
     def crear(cls: Any, cluster: str, secreto: str, base: str) -> Any:
         return cls(falso, cluster, secreto, base)

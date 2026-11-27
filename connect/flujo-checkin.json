@@ -88,7 +88,7 @@
       "Identifier": "0bbc8ebd-04f6-422a-9c03-59fd82760292",
       "Type": "MessageParticipant",
       "Parameters": {
-        "Text": "Lo siento, ha habido un problema y no puedo seguir hablando ahora. Si necesita ayuda urgente, llame al 112. Si piensa en hacerse daño, llame al 024. Hasta mañana."
+        "Text": "Lo siento, ha habido un problema y no puedo seguir hablando ahora. Si necesita ayuda urgente, llame al 112. Si piensa en hacerse daño, llame al 024. Hasta luego."
       },
       "Transitions": {
         "NextAction": "9b7a0377-a967-4905-9527-9e3aefe79060",

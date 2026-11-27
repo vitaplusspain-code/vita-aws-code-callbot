@@ -11,13 +11,15 @@ from pydantic import TypeAdapter, ValidationError
 from core.checkin import Turno
 from core.checkin_guion import Trato
 from core.errores import ErrorConfiguracion
-from core.puertos_checkin import DatosConversacion
+from core.protocolos.catalogo import PROPOSITOS_CON_PROTOCOLO
+from core.puertos_checkin import PROPOSITO_CHECKIN, DatosConversacion
 from core.tipos import NombrePersona
 
 __all__ = ["ContextoEnMemoria", "RegistroSinPersistencia"]
 
 _VAR_NOMBRE = "DEMO_PERSONA_NOMBRE"
 _VAR_TRATO = "DEMO_TRATO"
+_VAR_PROPOSITO = "DEMO_PROPOSITO"
 _NOMBRE = TypeAdapter(NombrePersona)
 
 
@@ -34,7 +36,7 @@ class ContextoEnMemoria:
 
     @classmethod
     def desde_entorno(cls, entorno: Mapping[str, str]) -> Self:
-        """Lee `DEMO_PERSONA_NOMBRE` y `DEMO_TRATO` (por defecto, usted).
+        """Lee `DEMO_PERSONA_NOMBRE`, `DEMO_TRATO` (usted) y `DEMO_PROPOSITO` (checkin).
 
         Lanza `ErrorConfiguracion` nombrando la variable, nunca su valor.
         """
@@ -48,7 +50,10 @@ class ContextoEnMemoria:
             trato = Trato(entorno.get(_VAR_TRATO, Trato.USTED.value))
         except ValueError:
             raise _invalida(_VAR_TRATO) from None
-        return cls(DatosConversacion(nombre=nombre, trato=trato))
+        proposito = entorno.get(_VAR_PROPOSITO, PROPOSITO_CHECKIN)
+        if proposito != PROPOSITO_CHECKIN and proposito not in PROPOSITOS_CON_PROTOCOLO:
+            raise _invalida(_VAR_PROPOSITO)
+        return cls(DatosConversacion(nombre=nombre, trato=trato, proposito=proposito))
 
     def datos(self, call_id: str, contacto_id: str) -> DatosConversacion | None:
         """Los datos fijos, salvo que no haya `call_id` (demo: ignora el contacto)."""

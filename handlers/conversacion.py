@@ -18,11 +18,13 @@ from aws_lambda_powertools.logging import utils as logging_utils
 
 from adapters.conversacion_en_memoria import ContextoEnMemoria, RegistroSinPersistencia
 from adapters.lex import construir_respuesta, parsear_evento
-from core.checkin import Turno, turno_de_riesgo_sin_estado
+from core.checkin import EstadoCheckin, Turno, turno_de_riesgo_sin_estado
 from core.checkin_guion import TEXTOS, Trato
 from core.conversar import ServicioConversacion, turno_de_cierre_error
 from core.errores import ErrorConfiguracion
+from core.fin_llamada import EscaladorRegistro
 from core.interprete import InterpreteReglas
+from core.protocolos.motor import TurnoProtocolo
 from handlers.config import aurora_configurada
 
 __all__ = ["handler", "limpiar_cache"]
@@ -60,11 +62,14 @@ def _servicio() -> ServicioConversacion:
         from adapters.aurora_checkin import AuroraCheckin
 
         aurora = AuroraCheckin.desde_entorno(os.environ)
-        return ServicioConversacion(aurora, aurora, InterpreteReglas())
+        return ServicioConversacion(
+            aurora, aurora, InterpreteReglas(), escalador=EscaladorRegistro()
+        )
     return ServicioConversacion(
         contexto=ContextoEnMemoria.desde_entorno(os.environ),
         registro=RegistroSinPersistencia(),
         interprete=InterpreteReglas(),
+        escalador=EscaladorRegistro(),
     )
 
 
@@ -75,11 +80,16 @@ def limpiar_cache() -> None:
 
 def _registrar_turno(turno: Turno, session_id: str) -> None:
     riesgo = turno.senal_riesgo
+    estado = turno.estado
+    # El check-in tiene `paso`; el protocolo, `nodo` (ids fijos del guion).
+    paso = estado.paso.value if isinstance(estado, EstadoCheckin) else estado.nodo
+    salida = turno.salida if isinstance(turno, TurnoProtocolo) else None
     logger.info(
         "turno",
         extra={
-            "paso": turno.estado.paso.value,
-            "intentos": turno.estado.intentos,
+            "paso": paso,
+            "salida": salida.codigo if salida else None,
+            "intentos": estado.intentos,
             "terminado": turno.terminado,
             "riesgo": riesgo.kind.value if riesgo else None,
             "n_observaciones": len(turno.observaciones),
@@ -111,12 +121,28 @@ def _registrar_sin_fallar(turno: Turno, session_id: str) -> None:
         pass
 
 
-def _atender(evento: object) -> dict[str, Any]:
+def _ms_restantes(context: object) -> int | None:
+    """Milisegundos de Lambda que quedan; `None` si no se pueden saber."""
+    leer = getattr(context, "get_remaining_time_in_millis", None)
+    if not callable(leer):
+        return None
+    try:
+        restante = leer()
+    except Exception:  # sin dato fiable se escala: mejor avisar que callar
+        return None
+    return restante if isinstance(restante, int) else None
+
+
+def _atender(evento: object, context: object = None) -> dict[str, Any]:
     entrada = parsear_evento(evento)
     servicio = _servicio_registrado()
     try:
         turno = servicio.responder(
-            entrada.call_id, entrada.contacto_id, entrada.atributos, entrada.texto
+            entrada.call_id,
+            entrada.contacto_id,
+            entrada.atributos,
+            entrada.texto,
+            ms_restantes=_ms_restantes(context),
         )
     except Exception as error:
         logger.error("fallo_de_turno", extra={"tipo": type(error).__name__})
@@ -161,7 +187,7 @@ def handler(event: object, context: object) -> dict[str, Any]:
     if isinstance(event, dict) and event.get("calentar") is True:
         return _calentar()
     try:
-        return _atender(event)
+        return _atender(event, context)
     except Exception as error:  # última barrera: nunca se relanza a Lex
         logger.error(
             "error_inesperado",

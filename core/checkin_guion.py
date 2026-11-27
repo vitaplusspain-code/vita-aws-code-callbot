@@ -195,12 +195,12 @@ _AUTOLESION_TU = (
 _CIERRE_ERROR_USTED = (
     "Lo siento, ha habido un problema y no puedo seguir hablando ahora. "
     "Si necesita ayuda urgente, llame al 112. Si piensa en hacerse daño, "
-    "llame al 024. Hasta mañana."
+    "llame al 024. Hasta luego."
 )
 _CIERRE_ERROR_TU = (
     "Lo siento, ha habido un problema y no puedo seguir hablando ahora. "
     "Si necesitas ayuda urgente, llama al 112. Si piensas en hacerte daño, "
-    "llama al 024. Hasta mañana."
+    "llama al 024. Hasta luego."
 )
 
 TEXTOS: dict[Trato, TextosTrato] = {

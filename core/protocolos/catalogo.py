@@ -10,6 +10,7 @@ from core.protocolos.p3_inactividad import P3_INACTIVIDAD
 from core.protocolos.p4_geocerca import P4_GEOCERCA
 
 __all__ = [
+    "PROPOSITOS_CON_PROTOCOLO",
     "KIND_CAIDA",
     "KIND_SOS",
     "PROTOCOLOS",
@@ -37,6 +38,8 @@ _CLAVE_VERSION = "protocolo_version"
 PROTOCOLOS: Mapping[str, Protocolo] = MappingProxyType(
     {p.proposito: p for p in (P2_CAIDA, P3_INACTIVIDAD, P4_GEOCERCA)}
 )
+# Los `purpose` que atiende el motor (no incluye `protocol_watch`: sin guion).
+PROPOSITOS_CON_PROTOCOLO = frozenset(PROTOCOLOS)
 _POR_VERSION = {p.version: p for p in PROTOCOLOS.values()}
 
 

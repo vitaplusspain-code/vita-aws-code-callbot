@@ -160,3 +160,108 @@ def test_todo_bien_en_el_simulador_no_repregunta(
     salida = capsys.readouterr().out
     assert "¿Y eso?" not in salida
     assert "no le deja descansar" not in salida
+
+
+# --- --protocolo ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("protocolo", "respuestas", "salida", "escalado"),
+    [
+        ("P2", ["sí", "no me he caído"], "no_fall", "none"),
+        (
+            "P2",
+            ["sí, me he caído", "no puedo levantarme"],
+            "fall_cannot_get_up",
+            "family_urgent",
+        ),
+        (
+            "P3",
+            ["sí", "estoy bien", "puedo moverme", "no necesito ayuda"],
+            "ok",
+            "none",
+        ),
+        (
+            "P3",
+            ["sí", "estoy bien", "no puedo moverme"],
+            "cannot_move",
+            "family_urgent",
+        ),
+        (
+            "P4",
+            ["sí", "todo bien", "sé dónde estoy", "no necesito ayuda"],
+            "expected_ok",
+            "none",
+        ),
+        (
+            "P4",
+            ["sí", "todo bien", "no sé dónde estoy"],
+            "disoriented",
+            "family_urgent",
+        ),
+    ],
+)
+def test_protocolo_recorrido_y_resumen(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    protocolo: str,
+    respuestas: list[str],
+    salida: str,
+    escalado: str,
+) -> None:
+    _entradas(monkeypatch, respuestas)
+
+    codigo = main(["--protocolo", protocolo, "--trato", "tu"])
+
+    texto = capsys.readouterr().out
+    assert codigo == 0
+    assert "¿Me oyes bien?" in texto
+    assert f"Salida: {salida}" in texto
+    assert f"Escalado: {escalado}" in texto
+    assert "Hasta luego." in texto
+
+
+def test_protocolo_con_validacion_humana_lo_dice(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _entradas(monkeypatch, ["sí", "mmm", "mmm"])
+
+    main(["--protocolo", "P2"])
+
+    texto = capsys.readouterr().out
+    assert "Salida: no_response" in texto
+    assert "Validación humana: sí" in texto
+    assert "Emergencias si procede: sí" in texto
+
+
+def test_protocolo_con_riesgo_grave_cierra_con_el_112(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _entradas(monkeypatch, ["me duele el pecho"])
+
+    main(["--protocolo", "P4"])
+
+    texto = capsys.readouterr().out
+    assert "112" in texto
+    assert "Señal de riesgo: chest_pain" in texto
+    assert "Salida: risk" in texto
+
+
+def test_protocolo_inexistente_lo_rechaza_argparse() -> None:
+    with pytest.raises(SystemExit):
+        main(["--protocolo", "P9"])
+
+
+@pytest.mark.parametrize("error", [EOFError, KeyboardInterrupt])
+def test_protocolo_salida_limpia_con_eof_o_ctrl_c(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: type[BaseException],
+) -> None:
+    def _input(_: str = "") -> str:
+        raise error
+
+    monkeypatch.setattr("builtins.input", _input)
+
+    assert main(["--protocolo", "P2"]) == 0
+    assert "Conversación interrumpida." in capsys.readouterr().out

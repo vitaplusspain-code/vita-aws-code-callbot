@@ -19,8 +19,13 @@ from core.checkin import (
     turno_de_riesgo_sin_estado,
 )
 from core.checkin_guion import TEXTOS, Paso, Trato
+from core.conversar_protocolo import ServicioProtocolo
+from core.fin_llamada import Escalador, EscaladorRegistro
 from core.interprete import Interprete
+from core.protocolos.catalogo import PROPOSITOS_CON_PROTOCOLO
+from core.protocolos.motor import hay_estado as hay_estado_protocolo
 from core.puertos_checkin import (
+    PROPOSITO_CHECKIN,
     ContextoConversacion,
     DatosConversacion,
     RegistroCheckin,
@@ -77,9 +82,16 @@ class ServicioConversacion:
         registro: RegistroCheckin,
         interprete: Interprete,
         hoy: Callable[[], date] = hoy_madrid,
+        escalador: Escalador | None = None,
     ) -> None:
-        """Guarda los puertos, el intérprete y el reloj (fecha de la actividad)."""
+        """Guarda los puertos, el intérprete, el reloj y el escalador (E1).
+
+        Sin `escalador` se usa `EscaladorRegistro`, que solo deja constancia.
+        """
         self._hoy = hoy
+        self._protocolo = ServicioProtocolo(
+            registro, interprete, escalador or EscaladorRegistro()
+        )
         self._contexto = contexto
         self._registro = registro
         self._interprete = interprete
@@ -90,13 +102,23 @@ class ServicioConversacion:
         contacto_id: str,
         atributos: Mapping[str, str],
         texto: str,
+        ms_restantes: int | None = None,
     ) -> Turno:
         """Procesa lo que dijo la persona y devuelve el turno a hablar.
 
         `contacto_id` ata el `call_id` (no fiable) al contacto del canal.
-        Nunca lanza por fallos de contexto, estado o registro.
+        El `purpose` de la base decide si habla el check-in o un protocolo.
+        `ms_restantes` es el tiempo de Lambda que queda (para escalar, E1).
+        Nunca lanza por fallos de contexto, estado, registro o escalado.
         """
-        turno = self._decidir(call_id, contacto_id, atributos, texto)
+        datos = self._datos(call_id, contacto_id)
+        if datos is not None and datos.proposito in PROPOSITOS_CON_PROTOCOLO:
+            turno = self._protocolo.responder(
+                datos, call_id, contacto_id, atributos, texto, ms_restantes
+            )
+            if turno is not None:
+                return turno
+        turno = self._decidir(datos, atributos, texto)
         self._guardar(call_id, contacto_id, turno)
         return turno
 
@@ -109,15 +131,16 @@ class ServicioConversacion:
 
     def _decidir(
         self,
-        call_id: str,
-        contacto_id: str,
+        datos: DatosConversacion | None,
         atributos: Mapping[str, str],
         texto: str,
     ) -> Turno:
-        datos = self._datos(call_id, contacto_id)
         if datos is None:
             return _riesgo_o_cierre(texto)
         trato = trato_o_usted(datos.trato)
+        if datos.proposito != PROPOSITO_CHECKIN or hay_estado_protocolo(atributos):
+            # Otro propósito, o estado de un protocolo en un check-in: se rechaza.
+            return _riesgo_o_cierre(texto, trato)
         try:
             if not hay_estado(atributos):
                 return self._primer_turno(datos, texto, trato)

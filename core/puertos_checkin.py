@@ -6,15 +6,28 @@ from typing import Protocol, runtime_checkable
 from core.checkin import Turno
 from core.checkin_guion import Trato
 
-__all__ = ["ContextoConversacion", "DatosConversacion", "RegistroCheckin"]
+__all__ = [
+    "PROPOSITO_CHECKIN",
+    "ContextoConversacion",
+    "DatosConversacion",
+    "RegistroCheckin",
+]
+
+# `callbot_call.purpose` de la conversación diaria; los protocolos tienen el suyo.
+PROPOSITO_CHECKIN = "checkin"
 
 
 @dataclass(frozen=True)
 class DatosConversacion:
-    """Con quién se habla y cómo tratarle; el nombre es dato personal."""
+    """Con quién se habla, cómo tratarle y para qué es la llamada.
+
+    El nombre es dato personal. `proposito` es el `callbot_call.purpose` de la
+    base: de él (y solo de él) depende si habla el check-in o un protocolo.
+    """
 
     nombre: str = field(repr=False)
     trato: Trato
+    proposito: str = PROPOSITO_CHECKIN
 
 
 @runtime_checkable
