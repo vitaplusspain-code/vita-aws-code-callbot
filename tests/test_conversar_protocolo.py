@@ -204,8 +204,9 @@ def test_salida_que_escala_guarda_primero_y_escala_despues() -> None:
     assert escalada.resultado is Resultado.ANSWERED
     assert escalada.sin_conversacion is False
     assert escalada.nivel is NivelEscalado.FAMILY_URGENT
-    assert escalada.codigo_salida == turno.salida.codigo_texto_familiar
-    assert escalada.codigo_salida == "p2_fall_cannot_get_up"
+    assert escalada.codigo_salida == turno.salida.codigo
+    assert escalada.codigo_salida == "fall_cannot_get_up"
+    assert escalada.codigo_texto_familiar == "p2_fall_cannot_get_up"
     assert registro.turnos[0][1] is turno
 
 
