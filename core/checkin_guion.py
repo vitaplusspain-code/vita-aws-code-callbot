@@ -140,10 +140,7 @@ _CIERRE_ERROR_TU = (
 
 TEXTOS: dict[Trato, TextosTrato] = {
     Trato.USTED: TextosTrato(
-        saludo=(
-            "Hola, {nombre}. Le llama el asistente automático de VitaPlus "
-            "para saber qué tal está."
-        ),
+        saludo="Qué bien oírle, {nombre}. Le llamo para saber qué tal está.",
         no_entendido="Perdone, no le he entendido.",
         despedida="Muchas gracias, {nombre}. Que tenga un buen día. Hasta mañana.",
         urgencia=_URGENCIA_USTED,
@@ -151,10 +148,7 @@ TEXTOS: dict[Trato, TextosTrato] = {
         cierre_error=_CIERRE_ERROR_USTED,
     ),
     Trato.TU: TextosTrato(
-        saludo=(
-            "Hola, {nombre}. Te llama el asistente automático de VitaPlus "
-            "para saber qué tal estás."
-        ),
+        saludo="Qué bien oírte, {nombre}. Te llamo para saber qué tal estás.",
         no_entendido="Perdona, no te he entendido.",
         despedida="Muchas gracias, {nombre}. Que tengas un buen día. Hasta mañana.",
         urgencia=_URGENCIA_TU,

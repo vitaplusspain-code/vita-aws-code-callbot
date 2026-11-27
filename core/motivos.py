@@ -20,11 +20,12 @@ __all__ = [
 ]
 
 # Se guarda en `callbot_call.script_version`: cambiarla al cambiar los textos.
-VERSION_GUION = "aviso-v2"
+VERSION_GUION = "aviso-v3"
 
 _SALUDO = (
-    "Hola, buenas. Soy el asistente virtual de VitaPlus y le llamo con un "
-    "aviso para {familiar}. Si es usted, pulse 1, por favor."
+    "Hola, buenas. Soy VITA, la asistente de inteligencia artificial de "
+    "VitaPlus, y le llamo con un aviso para {familiar}. Si es usted, "
+    "pulse 1, por favor."
 )
 _CIERRE = (
     " Le recomendamos que hable con {persona} lo antes posible. "

@@ -176,14 +176,16 @@ def test_el_aviso_inicial_es_un_texto_fijo_sin_datos(lex: Accion) -> None:
     assert not {"SSML", "PromptId", "Media"} & set(parametros)
 
 
-def test_el_aviso_inicial_se_identifica_como_asistente_automatico(
+def test_el_aviso_inicial_se_identifica_como_vita_ia_y_invita_a_hablar(
     lex: Accion,
 ) -> None:
     """Decisión 9: se identifica desde la primera frase, aunque nadie conteste."""
     texto = lex["Parameters"]["Text"]
 
-    assert "asistente automático" in texto
-    assert "VitaPlus" in texto
+    assert texto == (
+        "Hola, soy VITA, tu asistente de inteligencia artificial de VitaPlus. "
+        "¿Me oyes bien?"
+    )
 
 
 def test_el_flujo_no_toca_la_grabacion_ni_los_registros(acciones: Acciones) -> None:

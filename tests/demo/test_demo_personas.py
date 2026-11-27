@@ -85,3 +85,21 @@ def test_los_sql_de_nombres_no_llevan_parentesis_ni_telefonos() -> None:
     codigo = " ".join(sentencias)
     assert "<MOVIL" not in codigo and "+34" not in codigo
     assert "phone" not in codigo and "mobile" not in codigo
+
+
+def test_el_sql_de_tuteo_solo_actualiza_el_trato_de_los_tres_mayores() -> None:
+    sql = SQL_DEMO.with_name("tuteo-demo.sql").read_text(encoding="utf-8")
+    sentencias = [
+        linea for linea in sql.splitlines() if linea and not linea.startswith("--")
+    ]
+
+    assert len(sentencias) == 1
+    sentencia = sentencias[0]
+    assert sentencia.startswith(
+        "UPDATE callbot.callbot_profile SET address_form = 'tu' WHERE person_id IN"
+    )
+    for persona in PERSONAS:
+        assert f"CAST('{persona.mayor_id}' AS uuid)" in sentencia
+    assert sentencia.count("CAST(") == 3
+    assert "<MOVIL" not in sentencia and "mobile" not in sentencia
+    assert "usted" in sql  # la cabecera explica como deshacerlo

@@ -200,7 +200,7 @@ def test_trato_invalido_en_iniciar() -> None:
 def test_trato_como_texto_se_acepta() -> None:
     turno = iniciar("Carmen", "tu")  # type: ignore[arg-type]
 
-    assert "Te llama" in turno.texto_a_decir
+    assert "Te llamo" in turno.texto_a_decir
 
 
 def test_interprete_que_lanza_se_trata_como_no_entendido() -> None:

@@ -57,7 +57,7 @@ def test_el_primer_turno_saluda_y_pregunta() -> None:
     respuesta = modulo.handler(_evento("lex-inicio.json"), CONTEXTO)
 
     assert respuesta["sessionState"]["dialogAction"]["type"] == "ElicitSlot"
-    assert f"Hola, {NOMBRE}" in _mensaje(respuesta)
+    assert f"Qué bien oírle, {NOMBRE}" in _mensaje(respuesta)
     assert _atributos(respuesta)["checkin_paso"] == "animo_hoy"
     assert _atributos(respuesta)["call_id"].startswith("0b6c1f0e")
 
@@ -217,7 +217,7 @@ def test_limpiar_cache_recrea_las_dependencias(
     modulo.limpiar_cache()
     respuesta = modulo.handler(_evento("lex-inicio.json"), CONTEXTO)
 
-    assert "Hola, Lucía" in _mensaje(respuesta)
+    assert "Qué bien oírle, Lucía" in _mensaje(respuesta)
 
 
 def test_el_origen_de_una_excepcion_sin_traza_es_desconocido() -> None:

@@ -52,7 +52,7 @@ def test_sin_estado_saluda_y_hace_la_primera_pregunta() -> None:
 
     turno = _servicio(registro=registro).responder(CALL_ID, CONTACTO, {}, "")
 
-    assert "Hola, Marisol" in turno.texto_a_decir
+    assert "Qué bien oírle, Marisol" in turno.texto_a_decir
     assert "¿Qué tal se encuentra hoy?" in turno.texto_a_decir
     assert turno.estado.paso is Paso.ANIMO_HOY
     assert registro.turnos == [(CALL_ID, turno)]
@@ -142,7 +142,7 @@ def test_trato_invalido_se_trata_de_usted() -> None:
 
     turno = _servicio(contexto=ContextoFijo(datos)).responder(CALL_ID, CONTACTO, {}, "")
 
-    assert turno.texto_a_decir.startswith("Hola, Marisol. Le llama")
+    assert turno.texto_a_decir.startswith("Qué bien oírle, Marisol. Le llamo")
 
 
 def test_si_guardar_falla_se_devuelve_el_turno_y_se_registra_sin_datos(

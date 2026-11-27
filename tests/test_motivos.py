@@ -43,14 +43,15 @@ def test_el_catalogo_es_inmutable() -> None:
         FRASES_POR_REGLA["x"] = "otra"  # type: ignore[index]
 
 
-def test_la_version_del_guion_es_aviso_v2() -> None:
-    assert VERSION_GUION == "aviso-v2"
+def test_la_version_del_guion_es_aviso_v3() -> None:
+    assert VERSION_GUION == "aviso-v3"
 
 
 def test_el_saludo_es_el_texto_acordado() -> None:
     assert texto_saludo(FAMILIAR) == (
-        "Hola, buenas. Soy el asistente virtual de VitaPlus y le llamo con un "
-        "aviso para Francisco. Si es usted, pulse 1, por favor."
+        "Hola, buenas. Soy VITA, la asistente de inteligencia artificial de "
+        "VitaPlus, y le llamo con un aviso para Francisco. Si es usted, "
+        "pulse 1, por favor."
     )
 
 
@@ -63,7 +64,9 @@ def test_el_detalle_es_la_frase_y_el_cierre_acordados() -> None:
     )
 
 
-@pytest.mark.parametrize("fragmento", ["asistente virtual", "VitaPlus", "pulse 1"])
+@pytest.mark.parametrize(
+    "fragmento", ["VITA", "inteligencia artificial", "VitaPlus", "pulse 1"]
+)
 def test_el_saludo_se_identifica_y_pide_confirmar_la_identidad(fragmento: str) -> None:
     assert fragmento in texto_saludo(FAMILIAR)
 
