@@ -7,17 +7,26 @@ from typing import Any
 import pytest
 
 import handlers.fin_llamada as modulo
-from core.errores import ErrorBaseDatos, ErrorConfiguracion, PropositoDesconocido
+from core.errores import (
+    ErrorBaseDatos,
+    ErrorConfiguracion,
+    ErrorConnect,
+    PropositoDesconocido,
+)
+from core.escalar import IntentosAviso
 from core.fin_llamada import CierreLlamada, Escalada, NivelEscalado, Resultado
 from handlers.config import (
     VAR_CONNECT_INSTANCE_ARN,
     VAR_FIN_LLAMADA_ACTIVA,
     fin_llamada_activa,
 )
+from tests.dobles import CanalFalso
+from tests.dobles_escalado import RepositorioEscaladoFalso
 
 RAIZ = Path(__file__).resolve().parent.parent
 CONTACTO = "11111111-2222-3333-4444-555555555555"
 CALL_ID = "44444444-4444-4444-4444-444444444444"
+TELEFONO_FAMILIAR = "+34600000001"
 ARN = (
     "arn:aws:connect:eu-central-1:000000000000:instance/"
     "12345678-1234-1234-1234-123456789012"
@@ -191,7 +200,7 @@ def test_el_escalador_recibe_la_llamada_sin_respuesta(
 ) -> None:
     recibidas: list[Escalada] = []
     monkeypatch.setattr(
-        modulo.EscaladorRegistro, "escalar", lambda _, e: recibidas.append(e)
+        modulo.EscaladorDesactivado, "escalar", lambda _, e: recibidas.append(e)
     )
     modulo.limpiar_cache()
 
@@ -260,9 +269,184 @@ def test_evento_repetido_reescala_si_queda_pendiente(
     repo.pendiente = CierreLlamada(CALL_ID, "protocol_fall", False, None)
     recibidas: list[Escalada] = []
     monkeypatch.setattr(
-        modulo.EscaladorRegistro, "escalar", lambda _, e: recibidas.append(e)
+        modulo.EscaladorDesactivado, "escalar", lambda _, e: recibidas.append(e)
     )
     modulo.limpiar_cache()
 
     assert _lanzar(_evento()) == {"estado": "reescalada"}
     assert recibidas[0].nivel is NivelEscalado.FAMILY_URGENT
+
+
+# --- Escalado real (LLAMADAS_ACTIVAS=true) -------------------------------------
+
+ENTORNO_LLAMADAS = {
+    "LLAMADAS_ACTIVAS": "true",
+    "LISTA_BLANCA": TELEFONO_FAMILIAR,
+    "CONNECT_INSTANCE_ID": "12345678-1234-1234-1234-123456789012",
+    "CONNECT_CONTACT_FLOW_ID": "flujo-aviso",
+    "CONNECT_NUMERO_ORIGEN": "+34910000000",
+}
+
+
+@pytest.fixture
+def escalado(
+    repo: RepoFalso, monkeypatch: pytest.MonkeyPatch
+) -> tuple[RepositorioEscaladoFalso, CanalFalso]:
+    """Escalado encendido, con Aurora y Connect de mentira."""
+    for nombre, valor in ENTORNO_LLAMADAS.items():
+        monkeypatch.setenv(nombre, valor)
+    repo.cierre = CierreLlamada(CALL_ID, "protocol_fall", True, None)
+    aurora = RepositorioEscaladoFalso()
+    canal = CanalFalso()
+    monkeypatch.setattr(
+        modulo.AuroraEscalado, "desde_entorno", classmethod(lambda *_: aurora)
+    )
+    monkeypatch.setattr(
+        modulo.ConnectAdapter, "desde_entorno", classmethod(lambda *_: canal)
+    )
+    modulo.limpiar_cache()
+    return aurora, canal
+
+
+def test_sin_interruptor_de_llamadas_solo_deja_constancia(
+    repo: RepoFalso,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repo.cierre = CierreLlamada(CALL_ID, "protocol_fall", True, None)
+    monkeypatch.delenv("LLAMADAS_ACTIVAS", raising=False)
+    modulo.limpiar_cache()
+    caplog.set_level(logging.INFO)
+
+    assert _lanzar(_evento()) == {"estado": "cerrada"}
+
+    assert "escalado_desactivado" in caplog.text
+    assert CALL_ID not in caplog.text
+
+
+@pytest.mark.parametrize("valor", ["", "false", "1", "yes", "TRUEE"])
+def test_con_otro_valor_del_interruptor_tampoco_llama(
+    repo: RepoFalso,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    valor: str,
+) -> None:
+    repo.cierre = CierreLlamada(CALL_ID, "protocol_fall", True, None)
+    monkeypatch.setenv("LLAMADAS_ACTIVAS", valor)
+    modulo.limpiar_cache()
+    caplog.set_level(logging.INFO)
+
+    _lanzar(_evento())
+
+    assert "escalado_desactivado" in caplog.text
+
+
+def test_con_el_interruptor_encendido_llama_al_familiar_una_vez(
+    escalado: tuple[RepositorioEscaladoFalso, CanalFalso],
+) -> None:
+    aurora, canal = escalado
+
+    assert _lanzar(_evento()) == {"estado": "cerrada"}
+
+    assert len(canal.llamadas) == 1
+    assert canal.llamadas[0][0] == TELEFONO_FAMILIAR
+    assert "no ha contestado a nuestra llamada" in canal.llamadas[0][1].detalle
+    assert aurora.reservas[0].parent_call_id == CALL_ID
+    assert aurora.reclamadas == [(CALL_ID, "family_urgent")]
+
+
+def test_un_evento_repetido_no_llama_dos_veces(
+    escalado: tuple[RepositorioEscaladoFalso, CanalFalso],
+    repo: RepoFalso,
+) -> None:
+    aurora, canal = escalado
+    _lanzar(_evento())
+    repo.cierre = None
+    repo.pendiente = CierreLlamada(CALL_ID, "protocol_fall", True, None)
+
+    assert _lanzar(_evento()) == {"estado": "reescalada"}
+
+    assert len(canal.llamadas) == 1
+
+
+def test_el_fallo_del_escalado_se_registra_y_se_relanza_para_reintentar(
+    escalado: tuple[RepositorioEscaladoFalso, CanalFalso],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    aurora, canal = escalado
+    canal.error = ErrorConnect("rechazada")
+    caplog.set_level(logging.INFO)
+
+    with pytest.raises(ErrorConnect):
+        _lanzar(_evento())
+
+    assert "escalado_fallido" in caplog.text
+    assert aurora.liberadas == [CALL_ID]
+    assert TELEFONO_FAMILIAR not in caplog.text
+    assert CALL_ID not in caplog.text
+
+
+def test_el_reintento_tras_el_fallo_vuelve_a_escalar(
+    escalado: tuple[RepositorioEscaladoFalso, CanalFalso],
+    repo: RepoFalso,
+) -> None:
+    aurora, canal = escalado
+    canal.error = ErrorConnect("rechazada")
+    with pytest.raises(ErrorConnect):
+        _lanzar(_evento())
+    canal.error = None
+    repo.cierre = None
+    repo.pendiente = CierreLlamada(CALL_ID, "protocol_fall", True, None)
+    aurora.intentos = IntentosAviso(1, 1, 1)
+
+    assert _lanzar(_evento()) == {"estado": "reescalada"}
+
+    assert len(canal.llamadas) == 2
+    assert aurora.reservas[-1].intento == 2
+
+
+def test_un_checkin_sin_contestar_no_llama_a_nadie(
+    escalado: tuple[RepositorioEscaladoFalso, CanalFalso],
+    repo: RepoFalso,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    aurora, canal = escalado
+    repo.cierre = CierreLlamada(CALL_ID, "checkin", True, None)
+    caplog.set_level(logging.INFO)
+
+    _lanzar(_evento())
+
+    assert canal.llamadas == []
+    assert aurora.orden == []
+    registro = [r for r in caplog.records if r.message == "escalado_procesado"]
+    assert registro[0].resultado == "no_aplica"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "faltante",
+    ["CONNECT_INSTANCE_ID", "CONNECT_CONTACT_FLOW_ID", "CONNECT_NUMERO_ORIGEN"],
+)
+def test_encendido_sin_configuracion_de_connect_falla_cerrado(
+    escalado: tuple[RepositorioEscaladoFalso, CanalFalso],
+    monkeypatch: pytest.MonkeyPatch,
+    faltante: str,
+) -> None:
+    monkeypatch.undo()
+    for nombre, valor in {**ENTORNO, **ENTORNO_LLAMADAS}.items():
+        monkeypatch.setenv(nombre, valor)
+    monkeypatch.delenv(faltante)
+    modulo.limpiar_cache()
+
+    with pytest.raises(ErrorConfiguracion):
+        _lanzar(_evento())
+
+
+def test_encendido_sin_lista_blanca_falla_cerrado(
+    escalado: tuple[RepositorioEscaladoFalso, CanalFalso],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("LISTA_BLANCA")
+    modulo.limpiar_cache()
+
+    with pytest.raises(ErrorConfiguracion):
+        _lanzar(_evento())

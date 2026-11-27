@@ -301,3 +301,10 @@ def test_pendiente_con_filas_mal_formadas_falla_cerrado(filas: Any) -> None:
 
         with pytest.raises(DatosInvalidos):
             _adaptador(cliente).pendiente_escalado(CONTACTO)
+
+
+def test_los_pendientes_excluyen_la_fila_de_inactividad_nocturna() -> None:
+    sql = modulo.SQL_PENDIENTE
+
+    assert "error_code IS DISTINCT FROM 'inactividad_nocturna'" in sql
+    assert "connect_contact_id = :contacto_id" in sql
