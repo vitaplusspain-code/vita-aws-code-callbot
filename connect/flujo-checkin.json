@@ -50,7 +50,7 @@
       "Identifier": "7cf4fb77-1a54-43cd-bae9-a5b554285543",
       "Type": "ConnectParticipantWithLexBot",
       "Parameters": {
-        "Text": "Hola, soy VITA, tu asistente de inteligencia artificial de VitaPlus. ¿Me oyes bien?",
+        "Text": "Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus. ¿Me oyes bien?",
         "LexV2Bot": {
           "AliasArn": "SUSTITUIR_ARN_ALIAS_BOT_CHECKIN"
         },
