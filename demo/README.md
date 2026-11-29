@@ -15,6 +15,9 @@ Pantalla de Streamlit para lanzar los dos hitos y los protocolos P2 a P4 contra 
 
   Los `rule_id` están en `demo/protocolos.py` y deben coincidir con `core/protocolos/catalogo.py` (hay un test que lo comprueba cuando el core esté integrado).
 
+- **Llamadas `nova-v1` (hito 2):** además enseñan resumen, temas de seguimiento, observaciones (indicador, valor y frase) y señales de riesgo, y un desplegable «Transcripción» (turnos Mayor / VITA, solo `CUSTOMER` es el mayor) leído del JSON de Contact Lens en S3; si aún no ha llegado sale un aviso con botón «Refrescar». Con autolesión no se enseña ninguna frase ni la transcripción.
+- La transcripción necesita la variable opcional `TRANSCRIPCIONES_BUCKET` (añádela a `demo/.env.local`; sin ella el desplegable no sale) y permiso `s3:GetObject` sobre esa clave.
+
 Las personas mayores y sus datos son inventados; los familiares (Fran, Tomás y Jaime) son quienes hacen la demo, y sus móviles son los únicos datos reales. En pantalla nunca sale un número de teléfono; sí salen las frases literales que dice quien contesta, porque son lo vistoso del hito 2.
 
 ## Qué hace con las demás personas de la demo (hito 2)

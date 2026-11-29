@@ -6,10 +6,13 @@ from typing import Any
 
 import streamlit as st
 from acciones import (
+    TIPO_AUTOLESION,
     Demo,
     ErrorDemo,
     EstadoLlamada,
     EstadoProtocolo,
+    FichaNova,
+    Turno,
     cargar_config,
     crear_demo,
     llamada_lanzada,
@@ -49,6 +52,7 @@ LLAMADA_LANZADA = ("Llamada realizada", "complete")
 AVISO_MODO_DIRECTO = (
     "El despliegue está en modo de aviso directo (ProtocolosActivos vacío)."
 )
+AVISO_TRANSCRIPCION_PENDIENTE = "La transcripción tarda unos minutos en estar lista."
 AVISO_SIN_RESULTADO = (
     "El teléfono del familiar ha sonado. Si contestó y pulsó 1 se verá aquí "
     "en una próxima versión."
@@ -141,27 +145,78 @@ def _sondeo_caducado(hito: str) -> bool:
     return _pasado(_limite_sondeo(hito))
 
 
-def _guardado(call_id: str) -> tuple[int, bool]:
+def _hay_autolesion(senales: list[dict[str, Any]]) -> bool:
+    return any(fila.get("kind") == TIPO_AUTOLESION for fila in senales)
+
+
+def _pintar_turnos(turnos: list[Turno]) -> None:
+    """Transcripción por turnos (texto plano, nunca markdown)."""
+    for turno in turnos:
+        st.text(f"{'Mayor' if turno.es_mayor else 'VITA'}: {turno.texto}")
+    if not turnos:
+        st.caption("La transcripción está vacía.")
+
+
+def _transcripcion(ficha: FichaNova, *, listo: bool) -> bool:
+    """Desplegable «Transcripción»; False si aún no está en S3."""
+    clave = ficha.clave_transcripcion
+    turnos = None
+    if listo and clave:
+        turnos = _demo().transcripcion(clave)
+    if turnos is None:
+        return False
+    with st.expander("Transcripción"):
+        _pintar_turnos(turnos)
+    return True
+
+
+def _guardado_nova(
+    ficha: FichaNova, senales: list[dict[str, Any]], *, listo: bool
+) -> None:
+    """Resumen, temas y transcripción de la conversación libre con Nova."""
+    if ficha.resumen:
+        st.info(ficha.resumen)
+    if ficha.explicacion:
+        st.caption(ficha.explicacion)
+    if ficha.temas:
+        st.markdown("**Temas de seguimiento**")
+        for tema in ficha.temas:
+            st.write(f"- {tema}")
+    # Con autolesión la transcripción también llevaría la frase: no se enseña.
+    mostrar = not _hay_autolesion(senales) and _demo().transcripcion_disponible
+    transcrita = mostrar and _transcripcion(ficha, listo=listo)
+    if not ficha.resumen or (mostrar and not transcrita):
+        st.info(AVISO_TRANSCRIPCION_PENDIENTE)
+        st.button("Refrescar", key="refrescar_nova")
+
+
+def _guardado(call_id: str, *, terminada: bool = False) -> tuple[int, bool]:
     """Enseña lo guardado en la llamada; devuelve (observaciones, hay resumen)."""
     observaciones = _demo().observaciones(call_id)
     senales = _demo().senales_de_riesgo(call_id)
-    resumen = _demo().resumen(call_id)
+    ficha = _demo().ficha_nova(call_id)
+    resumen = ficha.resumen if ficha else _demo().resumen(call_id)
+    sin_frase = ficha is not None and _hay_autolesion(senales)
     izquierda, derecha = st.columns(2)
     with izquierda:
         st.markdown("**Observaciones**")
         for fila in observaciones:
             st.write(f"`{fila.get('indicator_code')}` → {_valor(fila)}")
-            _literal(fila.get("verbatim"))
+            if not sin_frase:
+                _literal(fila.get("verbatim"))
         if not observaciones:
             st.caption("Todavía nada.")
     with derecha:
         st.markdown("**Señales de riesgo**")
         for fila in senales:
             st.warning(f"Señal de riesgo: {fila.get('kind')}")
-            _literal(fila.get("verbatim"))
+            if not sin_frase:
+                _literal(fila.get("verbatim"))
         if not senales:
             st.caption("Ninguna.")
-    if resumen:
+    if ficha is not None:
+        _guardado_nova(ficha, senales, listo=terminada or bool(resumen))
+    elif resumen:
         st.info(resumen)
     return len(observaciones), bool(resumen)
 
@@ -270,7 +325,9 @@ def _pintar_estado() -> bool:
         with st.status(etiqueta_fase, state=situacion, expanded=True):
             observaciones, hay_resumen = 0, True
             if hito == HITO_COMPANIA:
-                observaciones, hay_resumen = _guardado(estado.call_id)
+                observaciones, hay_resumen = _guardado(
+                    estado.call_id, terminada=estado.fase in FASES_FINALES
+                )
             _metricas(estado, hito, observaciones, etiqueta_fase)
             if lanzada:
                 st.caption(AVISO_SIN_RESULTADO)
