@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (sin publicar)
+## 1.0.0 (2026-11-29)
 
 Cierre de la fase 1 (MVP). Pareja de `vita-aws-infra-callbot` 1.0.0.
 
