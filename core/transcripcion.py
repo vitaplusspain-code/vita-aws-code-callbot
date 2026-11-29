@@ -10,8 +10,11 @@ from enum import StrEnum
 from typing import Any
 
 from core.errores import TranscripcionInvalida
+from core.normalizar import limpiar_texto
 
 __all__ = [
+    "MAXIMO_CARACTERES",
+    "MAXIMO_TURNOS",
     "Rol",
     "Transcripcion",
     "TurnoTranscripcion",
@@ -19,6 +22,12 @@ __all__ = [
 ]
 
 ESTADO_COMPLETADO = "COMPLETED"
+# Topes de entrada. Una transcripción que los pasa se RECHAZA entera
+# (`TranscripcionInvalida`, permanente) en vez de truncarse: truncar dejaría sin
+# mirar el final de la llamada, justo donde puede estar el riesgo. Una llamada
+# de 10 minutos son unas decenas de turnos y pocos miles de caracteres.
+MAXIMO_TURNOS = 2000
+MAXIMO_CARACTERES = 200_000
 _MENSAJE = "La transcripción no tiene el formato esperado."
 
 
@@ -27,6 +36,10 @@ class Rol(StrEnum):
 
     MAYOR = "mayor"
     IA = "ia"
+
+
+def _sin_delimitadores(texto: str) -> str:
+    return texto.replace("<", " ").replace(">", " ")
 
 
 @dataclass(frozen=True)
@@ -54,9 +67,19 @@ class Transcripcion:
         """Solo lo que dijo la persona mayor, turno a turno."""
         return tuple(t.texto for t in self.turnos if t.rol is Rol.MAYOR)
 
+    def frases_ia(self) -> tuple[str, ...]:
+        """Lo que dijo el asistente (o cualquier otro que no sea el mayor)."""
+        return tuple(t.texto for t in self.turnos if t.rol is not Rol.MAYOR)
+
     def como_texto(self) -> str:
-        """Una línea por turno, con el rol delante, para dárselo al modelo."""
-        return "\n".join(f"{t.rol.name}: {t.texto}" for t in self.turnos)
+        """Una línea por turno, con el rol delante, para dárselo al modelo.
+
+        Se quitan `<` y `>` de los textos para que nadie pueda cerrar el
+        delimitador `<transcripcion>` del mensaje y colar instrucciones.
+        """
+        return "\n".join(
+            f"{t.rol.name}: {_sin_delimitadores(t.texto)}" for t in self.turnos
+        )
 
 
 # Único sitio que conoce el formato de Contact Lens (análisis posterior a la
@@ -94,7 +117,7 @@ def _cargar(crudo: str | bytes | Mapping[str, Any]) -> Mapping[str, Any]:
         raise TranscripcionInvalida(_MENSAJE)
     try:
         datos = json.loads(crudo)
-    except ValueError:  # incluye UnicodeDecodeError
+    except (ValueError, RecursionError, MemoryError):  # incl. UnicodeDecodeError
         raise TranscripcionInvalida(_MENSAJE) from None
     if not isinstance(datos, Mapping):
         raise TranscripcionInvalida(_MENSAJE)
@@ -104,8 +127,10 @@ def _cargar(crudo: str | bytes | Mapping[str, Any]) -> Mapping[str, Any]:
 def parsear_contact_lens(crudo: str | bytes | Mapping[str, Any]) -> Transcripcion:
     """Convierte el JSON de Contact Lens en una `Transcripcion`.
 
-    Se saltan los turnos sin texto. Lanza
-    `TranscripcionInvalida` si el documento no tiene `Transcript` como lista de
+    Se limpian los textos (sin NUL ni caracteres de control) y se saltan los
+    turnos sin texto. Lanza `TranscripcionInvalida` si se pasan los topes
+    (`MAXIMO_TURNOS`, `MAXIMO_CARACTERES`) o si el documento no tiene
+    `Transcript` como lista de
     objetos con `Content` de texto.
     """
     datos = _cargar(crudo)
@@ -113,14 +138,20 @@ def parsear_contact_lens(crudo: str | bytes | Mapping[str, Any]) -> Transcripcio
     if not isinstance(elementos, list):
         raise TranscripcionInvalida(_MENSAJE)
     roles = _roles_de_participantes(datos)
+    if len(elementos) > MAXIMO_TURNOS:
+        raise TranscripcionInvalida(_MENSAJE)
     turnos: list[TurnoTranscripcion] = []
+    caracteres = 0
     for elemento in elementos:
         if not isinstance(elemento, Mapping):
             raise TranscripcionInvalida(_MENSAJE)
         contenido = elemento.get("Content")
         if not isinstance(contenido, str):
             raise TranscripcionInvalida(_MENSAJE)
-        texto = " ".join(contenido.split())
+        texto = limpiar_texto(contenido)
+        caracteres += len(texto)
+        if caracteres > MAXIMO_CARACTERES:
+            raise TranscripcionInvalida(_MENSAJE)
         if texto:
             turnos.append(TurnoTranscripcion(_rol_de(elemento, roles), texto))
     estado = datos.get("JobStatus")

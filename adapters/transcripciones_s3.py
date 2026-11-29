@@ -10,10 +10,15 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from core.clave_transcripcion import prefijo_de_busqueda
-from core.errores import ErrorAlmacenamiento, ErrorConfiguracion
+from core.errores import (
+    ErrorAlmacenamiento,
+    ErrorConfiguracion,
+    TranscripcionInvalida,
+)
 from core.transcripcion import Transcripcion, parsear_contact_lens
 
 __all__ = [
+    "MAXIMO_BYTES",
     "VAR_BUCKET",
     "VAR_CENSURADA",
     "TranscripcionesS3",
@@ -26,12 +31,16 @@ VAR_CENSURADA = "TRANSCRIPCION_CENSURADA"
 # Un análisis puede quedar en la carpeta del día anterior si la llamada cruzó la
 # medianoche: se prueba el día pedido y el anterior.
 DIAS_DE_BUSQUEDA = 2
+# Tope del objeto: un análisis de 10 minutos pesa decenas de KB. Se comprueba
+# `ContentLength` y además se leen como mucho MAXIMO_BYTES + 1 por si miente.
+MAXIMO_BYTES = 2 * 1024 * 1024
 CONFIG_S3 = Config(
     connect_timeout=3,
     read_timeout=15,
     retries={"total_max_attempts": 3, "mode": "standard"},
 )
 _MENSAJE_FALLO = "Fallo al leer la transcripción."
+_MENSAJE_GRANDE = "La transcripción es demasiado grande."
 _MENSAJE_AUSENTE = "La transcripción aún no está en el almacenamiento."
 
 
@@ -80,10 +89,14 @@ class TranscripcionesS3:
         """Descarga `clave` y la convierte en `Transcripcion`."""
         try:
             respuesta = self._cliente.get_object(Bucket=self.bucket, Key=clave)
-            crudo = respuesta["Body"].read()
+            if respuesta.get("ContentLength", 0) > MAXIMO_BYTES:
+                raise TranscripcionInvalida(_MENSAJE_GRANDE)
+            crudo = respuesta["Body"].read(MAXIMO_BYTES + 1)
         except (ClientError, BotoCoreError) as error:
             logger.warning("s3_fallo_lectura", extra={"codigo": _codigo(error)})
             raise ErrorAlmacenamiento(_MENSAJE_FALLO) from None
+        if len(crudo) > MAXIMO_BYTES:
+            raise TranscripcionInvalida(_MENSAJE_GRANDE)
         return parsear_contact_lens(crudo)
 
     def localizar(self, contacto_id: str, dia: date) -> str:

@@ -10,7 +10,7 @@ from botocore.exceptions import EndpointConnectionError
 from botocore.response import StreamingBody
 from botocore.stub import Stubber
 
-from adapters.transcripciones_s3 import TranscripcionesS3
+from adapters.transcripciones_s3 import MAXIMO_BYTES, TranscripcionesS3
 from core.errores import ErrorAlmacenamiento, ErrorConfiguracion, TranscripcionInvalida
 from core.puertos_extraccion import LectorTranscripcion
 from core.transcripcion import Rol
@@ -167,3 +167,47 @@ def test_fallo_de_red_sin_codigo_tambien_es_error_de_almacenamiento() -> None:
 
     with pytest.raises(ErrorAlmacenamiento):
         TranscripcionesS3(_Roto(), BUCKET).leer(CLAVE)
+
+
+def test_rechaza_un_objeto_que_declara_ser_demasiado_grande() -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        stubber.add_response(
+            "get_object",
+            {"Body": _cuerpo(b"{}"), "ContentLength": MAXIMO_BYTES + 1},
+        )
+
+        with pytest.raises(TranscripcionInvalida):
+            TranscripcionesS3(cliente, BUCKET).leer(CLAVE)
+
+
+def test_rechaza_un_objeto_grande_aunque_declare_menos() -> None:
+    cliente = _cliente()
+    cuerpo = b" " * (MAXIMO_BYTES + 10)
+    with Stubber(cliente) as stubber:
+        stubber.add_response(
+            "get_object", {"Body": _cuerpo(cuerpo), "ContentLength": 10}
+        )
+
+        with pytest.raises(TranscripcionInvalida):
+            TranscripcionesS3(cliente, BUCKET).leer(CLAVE)
+
+
+def test_lee_como_mucho_el_tope_mas_un_byte() -> None:
+    class _Cuerpo:
+        pedido: int | None = None
+
+        def read(self, cantidad: int | None = None) -> bytes:
+            self.pedido = cantidad
+            return b"{}"
+
+    cuerpo = _Cuerpo()
+
+    class _Cliente:
+        def get_object(self, **kwargs: Any) -> Any:
+            return {"Body": cuerpo}
+
+    with pytest.raises(TranscripcionInvalida):
+        TranscripcionesS3(_Cliente(), BUCKET).leer(CLAVE)  # `{}` sin Transcript
+
+    assert cuerpo.pedido == MAXIMO_BYTES + 1
