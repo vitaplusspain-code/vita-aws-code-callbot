@@ -36,7 +36,9 @@ def _claves_con_escalado() -> dict[str, Escalado]:
 
 
 def test_hay_texto_para_cada_salida_que_escala_y_solo_para_ellas() -> None:
-    assert set(FRASES_ESCALADO) == set(_claves_con_escalado())
+    # Las `p7_*` son los motivos de un check-in de Nova, no salidas de protocolo.
+    protocolos = {c for c in FRASES_ESCALADO if not c.startswith("p7_")}
+    assert protocolos == set(_claves_con_escalado())
 
 
 def test_las_claves_coinciden_con_el_codigo_del_motor() -> None:

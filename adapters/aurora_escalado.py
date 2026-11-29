@@ -35,6 +35,7 @@ from adapters.aurora import (
 from core.errores import DatosInvalidos, ErrorBaseDatos
 from core.escalar import (
     CADUCIDAD_RECLAMACION_S,
+    VENTANA_CHECKIN_S,
     IntentosAviso,
     Reclamacion,
     ReservaEscalado,
@@ -46,6 +47,7 @@ __all__ = ["AuroraEscalado"]
 
 _MENSAJE_RESPUESTA = "Respuesta inesperada de la base de datos."
 _MENSAJE_NIVEL = "Nivel de escalado no válido."
+_MENSAJE_RESERVA = "Reserva de aviso incoherente."
 _UNA_FILA = 1
 _NIVELES = frozenset(nivel.value for nivel in NivelEscalado)
 
@@ -126,6 +128,70 @@ SQL_RESERVAR_AVISO = (
     # (PK, `parent_call_id`) es un error y no debe silenciar una caída.
     "ON CONFLICT (alert_id, alert_contact_id, attempt) "
     "WHERE purpose = 'alert_notice' DO NOTHING"
+)
+
+# Check-in de Nova (migración 0016): la llamada es un `checkin`, sin alerta, y su
+# aviso hijo es un `alert_notice` sin `alert_id`, regla ni severidad. Mismas
+# garantías que arriba (reclamación atómica, retoma, intentos por contacto).
+_RETORNO = "RETURNING alert_id, person_id, alert_rule_id, alert_severity"
+_SOLO_CHECKIN = "purpose = 'checkin'"
+# Ventana (`:ventana`, segundos, `VENTANA_CHECKIN_S`): E1 reclama una llamada aún en
+# curso y reciente; E2 una que terminó hace poco. No se fía del llamador.
+_ANTIGUEDAD = "make_interval(secs => CAST(:ventana AS double precision))"
+SQL_RECLAMAR_CHECKIN = (
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET escalated_at = now(), escalation = :nivel "
+    f"WHERE id = :call_id AND {_SOLO_CHECKIN} AND escalated_at IS NULL "
+    f"AND ended_at IS NULL AND requested_at > now() - {_ANTIGUEDAD} "
+    f"{_RETORNO}"
+)
+SQL_RECLAMAR_CHECKIN_FIN = (
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET escalated_at = now(), escalation = :nivel "
+    f"WHERE id = :call_id AND {_SOLO_CHECKIN} AND escalated_at IS NULL "
+    f"AND ended_at > now() - {_ANTIGUEDAD} "
+    f"{_RETORNO}"
+)
+SQL_RETOMAR_CHECKIN = (
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET escalated_at = now(), escalation = :nivel "
+    f"WHERE id = :call_id AND {_SOLO_CHECKIN} "
+    "AND escalated_at < now() - "
+    "make_interval(secs => CAST(:caducidad AS double precision)) "
+    f"AND ended_at > now() - {_ANTIGUEDAD} "
+    f"{_RETORNO}"
+)
+SQL_EDAD_RECLAMACION_CHECKIN = (
+    "SELECT GREATEST(COALESCE(CAST(EXTRACT(EPOCH FROM (now() - escalated_at)) "
+    "AS double precision), 0), 0) AS segundos "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call "
+    f"WHERE id = :call_id AND {_SOLO_CHECKIN}"
+)
+SQL_LIBERAR_CHECKIN = (
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET escalated_at = NULL, escalation = NULL "
+    f"WHERE id = :call_id AND {_SOLO_CHECKIN} AND escalated_at IS NOT NULL"
+)
+SQL_INTENTOS_AVISO_CHECKIN = (
+    "SELECT count(*) AS total, "
+    "count(*) FILTER (WHERE outcome = 'failed' "
+    "OR (outcome IS NULL AND connect_contact_id IS NULL "
+    "AND requested_at < now() - "
+    "make_interval(secs => CAST(:caducidad AS double precision)))) AS fallidos, "
+    "COALESCE(max(attempt), 0) AS ultimo "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call "
+    "WHERE parent_call_id = :parent_call_id AND alert_contact_id = :contact_id "
+    "AND purpose = 'alert_notice' AND alert_id IS NULL"
+)
+SQL_RESERVAR_AVISO_CHECKIN = (
+    f"INSERT INTO {ESQUEMA_CALLBOT}.callbot_call (id, purpose, person_id, "
+    "alert_contact_id, phone_e164, phone_kind, script_version, attempt, "
+    "parent_call_id) "
+    "VALUES (:call_id, 'alert_notice', :person_id, :contact_id, :phone, "
+    "'contact', :script_version, CAST(:attempt AS smallint), :parent_call_id) "
+    # El predicado es el del índice único de la 0016.
+    "ON CONFLICT (parent_call_id, alert_contact_id, attempt) "
+    "WHERE purpose = 'alert_notice' AND alert_id IS NULL DO NOTHING"
 )
 
 
@@ -211,7 +277,14 @@ def _reclamacion(filas: list[dict[str, Any]]) -> Reclamacion | None:
 class AuroraEscalado(AuroraAdapter):
     """Escalado en Aurora; reutiliza las lecturas del aviso directo."""
 
-    def reclamar(self, call_id: str, nivel: str) -> Reclamacion | None:
+    def reclamar(
+        self,
+        call_id: str,
+        nivel: str,
+        *,
+        checkin: bool = False,
+        desde_fin_llamada: bool = False,
+    ) -> Reclamacion | None:
         """Reclama la llamada de forma atómica; `None` si ya estaba reclamada.
 
         Un nivel que no sea `family` o `family_urgent` se rechaza antes de
@@ -219,12 +292,19 @@ class AuroraEscalado(AuroraAdapter):
         """
         if nivel not in _NIVELES:
             raise DatosInvalidos(_MENSAJE_NIVEL)
-        filas = self._leer(
-            SQL_RECLAMAR, [param_texto("nivel", nivel), param_uuid("call_id", call_id)]
-        )
+        parametros = [param_texto("nivel", nivel), param_uuid("call_id", call_id)]
+        sql = SQL_RECLAMAR
+        if checkin:
+            sql = (
+                SQL_RECLAMAR_CHECKIN_FIN if desde_fin_llamada else SQL_RECLAMAR_CHECKIN
+            )
+            parametros.append(_param_entero("ventana", VENTANA_CHECKIN_S))
+        filas = self._leer(sql, parametros)
         return _reclamacion(filas)
 
-    def retomar(self, call_id: str, nivel: str, caducidad_s: int) -> Reclamacion | None:
+    def retomar(
+        self, call_id: str, nivel: str, caducidad_s: int, *, checkin: bool = False
+    ) -> Reclamacion | None:
         """Retoma de forma atómica una reclamación de más de `caducidad_s`.
 
         `None` si no caducó, no es elegible o ya la retomó otro. Un nivel o una
@@ -237,7 +317,10 @@ class AuroraEscalado(AuroraAdapter):
             param_uuid("call_id", call_id),
             _param_entero("caducidad", caducidad_s),
         ]
-        return _reclamacion(self._leer(SQL_RETOMAR, parametros))
+        sql = SQL_RETOMAR_CHECKIN if checkin else SQL_RETOMAR
+        if checkin:
+            parametros.append(_param_entero("ventana", VENTANA_CHECKIN_S))
+        return _reclamacion(self._leer(sql, parametros))
 
     def aviso_salido(self, call_id: str) -> bool:
         """Indica si ya hay un aviso hijo con contacto y sin `failed`."""
@@ -246,16 +329,18 @@ class AuroraEscalado(AuroraAdapter):
             raise DatosInvalidos(_MENSAJE_RESPUESTA)
         return validar(_FilaSalido, fila).salido
 
-    def segundos_reclamada(self, call_id: str) -> float | None:
+    def segundos_reclamada(
+        self, call_id: str, *, checkin: bool = False
+    ) -> float | None:
         """Segundos desde la reclamación; `None` si esa llamada no se escala."""
-        fila = _una_fila(
-            self._leer(SQL_EDAD_RECLAMACION, [param_uuid("call_id", call_id)])
-        )
+        sql = SQL_EDAD_RECLAMACION_CHECKIN if checkin else SQL_EDAD_RECLAMACION
+        fila = _una_fila(self._leer(sql, [param_uuid("call_id", call_id)]))
         return None if fila is None else float(validar(_FilaEdad, fila).segundos)
 
-    def liberar(self, call_id: str) -> None:
+    def liberar(self, call_id: str, *, checkin: bool = False) -> None:
         """Deshace la reclamación de esa llamada (exige tocar una fila)."""
-        self._exigir_una_fila(SQL_LIBERAR, [param_uuid("call_id", call_id)])
+        sql = SQL_LIBERAR_CHECKIN if checkin else SQL_LIBERAR
+        self._exigir_una_fila(sql, [param_uuid("call_id", call_id)])
 
     def nombre_persona(self, person_id: str) -> str | None:
         """Nombre de la persona mayor, o `None` si no existe."""
@@ -280,8 +365,33 @@ class AuroraEscalado(AuroraAdapter):
         datos = validar(_FilaIntentos, fila)
         return IntentosAviso(datos.total, datos.fallidos, datos.ultimo)
 
+    def intentos_aviso_checkin(
+        self, parent_call_id: str, contacto_id: str
+    ) -> IntentosAviso:
+        """Avisos ya reservados para ese check-in y ese contacto."""
+        filas = self._leer(
+            SQL_INTENTOS_AVISO_CHECKIN,
+            [
+                param_uuid("parent_call_id", parent_call_id),
+                param_uuid("contact_id", contacto_id),
+                _param_entero("caducidad", CADUCIDAD_RECLAMACION_S),
+            ],
+        )
+        fila = _una_fila(filas)
+        if fila is None:
+            raise DatosInvalidos(_MENSAJE_RESPUESTA)
+        datos = validar(_FilaIntentos, fila)
+        return IntentosAviso(datos.total, datos.fallidos, datos.ultimo)
+
     def reservar_aviso(self, reserva: ReservaEscalado) -> bool:
-        """Crea la fila del aviso; `False` si ese intento ya existía."""
+        """Crea la fila del aviso; `False` si ese intento ya existía.
+
+        Sin `alert_id` es el aviso hijo de un check-in (sin alerta ni regla).
+        """
+        if reserva.alert_id is None:
+            return self._reservar_checkin(reserva)
+        if reserva.rule_id is None or reserva.severity is None:
+            raise DatosInvalidos(_MENSAJE_RESERVA)
         parametros = [
             param_uuid("call_id", reserva.call_id),
             param_uuid("person_id", reserva.person_id),
@@ -295,6 +405,24 @@ class AuroraEscalado(AuroraAdapter):
             param_uuid("parent_call_id", reserva.parent_call_id),
         ]
         escritas = self._escribir(SQL_RESERVAR_AVISO, parametros)
+        if escritas not in (0, _UNA_FILA):
+            raise ErrorBaseDatos(_MENSAJE_RESPUESTA)
+        return escritas == _UNA_FILA
+
+    def _reservar_checkin(self, reserva: ReservaEscalado) -> bool:
+        """Reserva el aviso hijo de un check-in (índice único de la 0016)."""
+        if reserva.rule_id is not None or reserva.severity is not None:
+            raise DatosInvalidos(_MENSAJE_RESERVA)
+        parametros = [
+            param_uuid("call_id", reserva.call_id),
+            param_uuid("person_id", reserva.person_id),
+            param_uuid("contact_id", reserva.destinatario.contacto_id),
+            param_texto("phone", reserva.destinatario.telefono),
+            param_texto("script_version", reserva.version_guion),
+            _param_entero("attempt", reserva.intento),
+            param_uuid("parent_call_id", reserva.parent_call_id),
+        ]
+        escritas = self._escribir(SQL_RESERVAR_AVISO_CHECKIN, parametros)
         if escritas not in (0, _UNA_FILA):
             raise ErrorBaseDatos(_MENSAJE_RESPUESTA)
         return escritas == _UNA_FILA
