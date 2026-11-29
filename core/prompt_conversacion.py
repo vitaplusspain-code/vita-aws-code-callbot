@@ -3,14 +3,19 @@
 El prompt vive en `connect/nova/prompt-conversacion-v1.yaml` y es estático: se
 sube una vez a Connect. Los datos de la persona llegan por sesión
 (`UpdateSessionData`) y se construyen con `datos_de_sesion`. Nada de AWS.
+
+PyYAML solo está en `requirements-dev.txt`: el prompt se valida en CI y se sube
+por plantilla; este módulo no corre en una Lambda.
 """
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from core.checkin import trato_o_usted
 from core.checkin_guion import Trato
 
 __all__ = [
@@ -35,13 +40,14 @@ RUTA_PROMPT = (
 PREFILL_RESPUESTA = "<message>"
 VARIABLES_CONNECT = frozenset({"$.transcript", "$.locale"})
 _PREFIJO_CUSTOM = "$.Custom."
-_MAX_LONGITUD = 200
+_MAX_NOMBRE = 40
+_MAX_TEXTO = 200
 
 _VARIABLE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
 _LLAVES = re.compile(r"\{\{|\}\}")
 _DOCUMENTADA = re.compile(r"^#\s+-\s+(\$\.\w+(?:\.\w+)?)\s*:", re.MULTILINE)
 # Caracteres que podrían abrir etiquetas, variables o títulos dentro del prompt.
-_PELIGROSOS = re.compile(r"[{}<>`\r\n]+")
+_PELIGROSOS = re.compile(r"[{}<>`#\[\]|]+")
 
 
 def _leer_fichero() -> str:
@@ -106,32 +112,36 @@ def _validar_variables(prompt: dict[str, Any]) -> None:
             raise ValueError(f"Variable no permitida o sin documentar: {variable}")
 
 
-def _limpiar(valor: str | None) -> str:
-    """Quita lo que pueda colarse como instrucción y acota la longitud."""
+def _limpiar(valor: str | None, maximo: int) -> str:
+    """Normaliza, quita lo que pueda colarse como instrucción y acota."""
     if not valor:
         return ""
-    limpio = _PELIGROSOS.sub(" ", valor)
-    return " ".join(limpio.split())[:_MAX_LONGITUD]
+    normal = unicodedata.normalize("NFKC", valor)
+    sin_control = "".join(
+        " " if unicodedata.category(c).startswith("C") else c for c in normal
+    )
+    limpio = _PELIGROSOS.sub(" ", sin_control)
+    return " ".join(limpio.split())[:maximo].strip()
 
 
 def datos_de_sesion(
     *,
     nombre: str,
-    trato: Trato,
+    trato: Trato | str,
     gustos: str | None = None,
     rutinas: str | None = None,
 ) -> dict[str, str]:
-    """Datos para `UpdateSessionData`: claves `nombre`, `trato`, `gustos`, `rutinas`.
+    """Datos para `UpdateSessionData`: siempre `nombre`, `trato`, `gustos`, `rutinas`.
 
-    Se omiten `gustos` y `rutinas` si no hay datos (el prompt los trata vacíos).
+    Si no hay gustos o rutinas, la clave va con cadena vacía. Un trato que no sea
+    `Trato.TU` (o "tu") se trata como usted.
     """
-    nombre_limpio = _limpiar(nombre)
+    nombre_limpio = _limpiar(nombre, _MAX_NOMBRE)
     if not nombre_limpio:
         raise ValueError("El nombre es obligatorio.")
-    datos = {
+    return {
         "nombre": nombre_limpio,
-        "trato": "usted" if trato is Trato.USTED else "tú",
-        "gustos": _limpiar(gustos),
-        "rutinas": _limpiar(rutinas),
+        "trato": "tú" if trato_o_usted(trato) is Trato.TU else "usted",
+        "gustos": _limpiar(gustos, _MAX_TEXTO),
+        "rutinas": _limpiar(rutinas, _MAX_TEXTO),
     }
-    return {clave: valor for clave, valor in datos.items() if valor}
