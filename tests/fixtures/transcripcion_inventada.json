@@ -1,0 +1,17 @@
+{
+  "Version": "1.1.0",
+  "Channel": "VOICE",
+  "JobStatus": "COMPLETED",
+  "LanguageCode": "es-ES",
+  "CustomerMetadata": {"ContactId": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d"},
+  "Participants": [
+    {"ParticipantId": "AGENT", "ParticipantRole": "AGENT"},
+    {"ParticipantId": "CUSTOMER", "ParticipantRole": "CUSTOMER"}
+  ],
+  "Transcript": [
+    {"Id": "1", "ParticipantId": "AGENT", "ParticipantRole": "AGENT", "Content": "Hola Pilar, soy el asistente automático de VitaPlus. ¿Cómo está?", "BeginOffsetMillis": 0, "EndOffsetMillis": 4000},
+    {"Id": "2", "ParticipantId": "CUSTOMER", "ParticipantRole": "CUSTOMER", "Content": "Bien, tirando. Hoy hace mucho calor.", "BeginOffsetMillis": 4500, "EndOffsetMillis": 8000},
+    {"Id": "3", "ParticipantId": "AGENT", "ParticipantRole": "AGENT", "Content": "¿Ha tomado algo de comer? Dice que tiene la tensión alta, ¿verdad?", "BeginOffsetMillis": 8500, "EndOffsetMillis": 11000},
+    {"Id": "4", "ParticipantId": "CUSTOMER", "ParticipantRole": "CUSTOMER", "Content": "Sí, algo he comido. Luego salgo a dar un paseo.", "BeginOffsetMillis": 11500, "EndOffsetMillis": 14000}
+  ]
+}
