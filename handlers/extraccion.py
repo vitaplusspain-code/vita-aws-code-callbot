@@ -24,7 +24,13 @@ from aws_lambda_powertools.logging import utils as logging_utils
 from adapters.aurora_extraccion import AuroraExtraccion
 from adapters.extractor_bedrock import ExtractorBedrock
 from adapters.transcripciones_s3 import VAR_CENSURADA, TranscripcionesS3
-from core.errores import ErrorCallbot, EventoInvalido, TranscripcionInvalida
+from core.errores import (
+    DatosInvalidos,
+    ErrorCallbot,
+    EventoInvalido,
+    SalidaExtractorInvalida,
+    TranscripcionInvalida,
+)
 from core.evento_extraccion import SolicitudExtraccion, solicitudes_de_evento
 from core.extraer import ServicioExtraccion
 
@@ -34,6 +40,12 @@ logger = Logger(service="callbot")
 logging_utils.copy_config_to_registered_loggers(
     source_logger=logger, include={"core", "adapters"}
 )
+
+
+# Fallos de esa llamada que reintentar no arregla (transcripción ilegible, datos
+# de la base mal formados, salida del modelo sin forma dos veces): se registran y
+# se sigue, sin relanzar.
+_PERMANENTES = (TranscripcionInvalida, DatosInvalidos, SalidaExtractorInvalida)
 
 
 @dataclass(frozen=True)
@@ -73,14 +85,13 @@ def _clave(solicitud: SolicitudExtraccion, lector: TranscripcionesS3) -> str:
 
 
 def _procesar(solicitud: SolicitudExtraccion, dependencias: _Dependencias) -> str:
-    clave = _clave(solicitud, dependencias.lector)
+    """Procesa una solicitud y devuelve su estado (o el código del fallo permanente)."""
     try:
+        clave = _clave(solicitud, dependencias.lector)
         resumen = dependencias.servicio.procesar(solicitud.contacto_id, clave)
-    except TranscripcionInvalida as error:
-        logger.error(
-            "extraccion_transcripcion_invalida", extra={"codigo": error.codigo}
-        )
-        return TranscripcionInvalida.codigo
+    except _PERMANENTES as error:
+        logger.error("extraccion_fallo_permanente", extra={"codigo": error.codigo})
+        return error.codigo
     logger.info(
         "extraccion_procesada",
         extra={
@@ -93,6 +104,30 @@ def _procesar(solicitud: SolicitudExtraccion, dependencias: _Dependencias) -> st
     return resumen.estado.value
 
 
+def _procesar_lote(
+    solicitudes: tuple[SolicitudExtraccion, ...], dependencias: _Dependencias
+) -> tuple[list[str], Exception | None]:
+    """Procesa todas aunque alguna falle; devuelve estados y el primer fallo.
+
+    Si se relanza el fallo, Lambda reintenta el evento entero: las que ya iban
+    bien salen enseguida por `ya_extraida`, sin volver a llamar al modelo.
+    """
+    resultados: list[str] = []
+    primer_fallo: Exception | None = None
+    for solicitud in solicitudes:
+        try:
+            resultados.append(_procesar(solicitud, dependencias))
+        except Exception as error:
+            codigo = getattr(error, "codigo", None)
+            logger.error(
+                "extraccion_fallida",
+                extra={"codigo": codigo, "tipo": type(error).__name__},
+            )
+            resultados.append(codigo if isinstance(error, ErrorCallbot) else "error")
+            primer_fallo = primer_fallo or error
+    return resultados, primer_fallo
+
+
 @logger.inject_lambda_context(log_event=False)
 def handler(event: object, context: object) -> dict[str, Any]:
     """Extrae los datos de cada transcripción que anuncia el evento."""
@@ -103,13 +138,12 @@ def handler(event: object, context: object) -> dict[str, Any]:
         return {"estado": "evento_invalido", "resultados": []}
     try:
         dependencias = _dependencias()
-        resultados = [_procesar(s, dependencias) for s in solicitudes]
-    except ErrorCallbot as error:
-        logger.error("extraccion_fallida", extra={"codigo": error.codigo})
-        raise
     except Exception as error:
         logger.error(
-            "extraccion_error_inesperado", extra={"tipo": type(error).__name__}
+            "extraccion_sin_dependencias", extra={"tipo": type(error).__name__}
         )
         raise
+    resultados, fallo = _procesar_lote(solicitudes, dependencias)
+    if fallo is not None:
+        raise fallo
     return {"estado": "procesado", "resultados": resultados}

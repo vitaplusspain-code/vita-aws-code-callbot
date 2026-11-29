@@ -13,7 +13,7 @@ validadas con patrones estrictos antes de usar nada:
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import unquote_plus
 
@@ -24,12 +24,20 @@ from core.clave_transcripcion import (
 )
 from core.errores import EventoInvalido
 
-__all__ = ["TIPO_EVENTO_CONTACT_LENS", "SolicitudExtraccion", "solicitudes_de_evento"]
+__all__ = [
+    "DIAS_DE_MARGEN",
+    "TIPO_EVENTO_CONTACT_LENS",
+    "SolicitudExtraccion",
+    "solicitudes_de_evento",
+]
 
 logger = logging.getLogger(__name__)
 
 TIPO_EVENTO_CONTACT_LENS = "Contact Lens Post Call Rules Matched"
 _TIPO_EVENTO_S3 = "Object Created"
+# La fecha de un evento de Contact Lens no puede alejarse más de esto de hoy: el
+# día decide qué carpeta de S3 se lista.
+DIAS_DE_MARGEN = 30
 _MENSAJE = "El evento de la extracción no tiene el formato esperado."
 
 
@@ -46,7 +54,7 @@ class SolicitudExtraccion:
 
 
 def solicitudes_de_evento(
-    evento: object, *, censurada: bool = False
+    evento: object, *, censurada: bool = False, hoy: date | None = None
 ) -> tuple[SolicitudExtraccion, ...]:
     """Convierte el evento en solicitudes (puede ser ninguna: se ignora).
 
@@ -63,7 +71,7 @@ def solicitudes_de_evento(
     if not isinstance(detalle, Mapping):
         raise EventoInvalido(_MENSAJE)
     if tipo == TIPO_EVENTO_CONTACT_LENS:
-        return (_de_contact_lens(evento, detalle),)
+        return (_de_contact_lens(evento, detalle, hoy or datetime.now(UTC).date()),)
     if tipo == _TIPO_EVENTO_S3:
         objeto = detalle.get("object")
         clave = objeto.get("key") if isinstance(objeto, Mapping) else None
@@ -89,17 +97,19 @@ def _de_claves(claves: list[str], censurada: bool) -> tuple[SolicitudExtraccion,
         contacto = contacto_de_clave(clave, censurada=censurada)
         if contacto is not None:
             solicitudes.append(SolicitudExtraccion(contacto, clave=clave))
-        elif not clave.startswith(PREFIJO_ANALISIS):
-            raise EventoInvalido(_MENSAJE)
         else:
             # Otra versión del análisis (p. ej. la censurada con la normal
-            # elegida) u otro fichero de la carpeta: no es lo que se procesa.
-            logger.info("extraccion_objeto_ignorado")
+            # elegida), otro fichero o una clave ajena: no se procesa, pero no
+            # tira el resto del lote.
+            logger.warning(
+                "extraccion_objeto_ignorado",
+                extra={"prefijo_esperado": clave.startswith(PREFIJO_ANALISIS)},
+            )
     return tuple(solicitudes)
 
 
 def _de_contact_lens(
-    evento: Mapping[str, Any], detalle: Mapping[str, Any]
+    evento: Mapping[str, Any], detalle: Mapping[str, Any], hoy: date
 ) -> SolicitudExtraccion:
     arn = detalle.get("contactArn")
     contacto = contacto_de_arn(arn) if isinstance(arn, str) else None
@@ -112,6 +122,6 @@ def _de_contact_lens(
         )
     except ValueError:
         dia = None
-    if dia is None:
+    if dia is None or abs(dia - hoy) > timedelta(days=DIAS_DE_MARGEN):
         raise EventoInvalido(_MENSAJE)
     return SolicitudExtraccion(contacto, dia=dia)

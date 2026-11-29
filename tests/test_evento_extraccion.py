@@ -5,11 +5,13 @@ import pytest
 
 from core.errores import EventoInvalido
 from core.evento_extraccion import (
+    DIAS_DE_MARGEN,
     TIPO_EVENTO_CONTACT_LENS,
     SolicitudExtraccion,
     solicitudes_de_evento,
 )
 
+HOY = date(2026, 11, 30)
 ID = "9b1f6c1e-0a54-4d52-8f3a-2f6e7c1d4a10"
 CLAVE = f"Analysis/Voice/2026/11/29/{ID}_analysis_2026-11-29T10:00:00Z.json"
 CLAVE_URL = CLAVE.replace(":", "%3A")
@@ -53,7 +55,7 @@ def test_regla_de_contact_lens_trae_contacto_y_dia() -> None:
         "detail": {"contactArn": ARN, "instanceArn": "arn:x"},
     }
 
-    assert solicitudes_de_evento(evento) == (
+    assert solicitudes_de_evento(evento, hoy=HOY) == (
         SolicitudExtraccion(ID, dia=date(2026, 11, 29)),
     )
 
@@ -83,7 +85,6 @@ def test_varios_registros_dan_varias_solicitudes() -> None:
         {},
         {"Records": [{}]},
         {"Records": [{"s3": {"object": {"key": 5}}}]},
-        _s3("otra/carpeta/fichero.json"),
         {"detail-type": "Otra cosa", "detail": {}},
         {"detail-type": "Object Created", "detail": {"object": {}}},
         {"detail-type": TIPO_EVENTO_CONTACT_LENS, "detail": "x"},
@@ -105,4 +106,50 @@ def test_varios_registros_dan_varias_solicitudes() -> None:
 )
 def test_eventos_mal_formados_lanzan_evento_invalido(evento: object) -> None:
     with pytest.raises(EventoInvalido):
-        solicitudes_de_evento(evento)
+        solicitudes_de_evento(evento, hoy=HOY)
+
+
+def test_una_clave_ajena_en_un_lote_se_ignora_y_el_resto_sigue(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("WARNING")
+
+    solicitudes = solicitudes_de_evento(_s3("otra/carpeta/fichero.json", CLAVE))
+
+    assert solicitudes == (SolicitudExtraccion(ID, clave=CLAVE),)
+    assert [r.prefijo_esperado for r in caplog.records] == [False]
+    assert "fichero.json" not in caplog.text
+
+
+def _lens(momento: str) -> dict[str, Any]:
+    return {
+        "detail-type": TIPO_EVENTO_CONTACT_LENS,
+        "time": momento,
+        "detail": {"contactArn": ARN},
+    }
+
+
+def test_la_fecha_de_contact_lens_admite_el_margen_justo() -> None:
+    assert solicitudes_de_evento(_lens("2026-10-31T10:00:00Z"), hoy=HOY)[0].dia == date(
+        2026, 10, 31
+    )
+    assert solicitudes_de_evento(_lens("2026-12-30T10:00:00Z"), hoy=HOY)[0].dia == date(
+        2026, 12, 30
+    )
+    assert DIAS_DE_MARGEN == 30
+
+
+@pytest.mark.parametrize(
+    "momento", ["2026-10-30T10:00:00Z", "2026-12-31T10:00:00Z", "1999-01-01T00:00:00Z"]
+)
+def test_la_fecha_fuera_del_margen_es_invalida(momento: str) -> None:
+    with pytest.raises(EventoInvalido):
+        solicitudes_de_evento(_lens(momento), hoy=HOY)
+
+
+def test_sin_hoy_usa_la_fecha_actual() -> None:
+    from datetime import UTC, datetime
+
+    ahora = datetime.now(UTC)
+
+    assert solicitudes_de_evento(_lens(ahora.isoformat()))[0].dia == ahora.date()

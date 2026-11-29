@@ -1,14 +1,16 @@
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
 
 import handlers.extraccion as modulo
 from core.errores import (
+    DatosInvalidos,
     ErrorAlmacenamiento,
     ErrorExtractor,
     EventoInvalido,
+    SalidaExtractorInvalida,
     TranscripcionInvalida,
 )
 from core.evento_extraccion import SolicitudExtraccion
@@ -19,7 +21,7 @@ CLAVE = f"Analysis/Voice/2026/11/29/{ID}_analysis_2026-11-29T10:00:00Z.json"
 EVENTO_S3 = {"Records": [{"s3": {"object": {"key": CLAVE}}}]}
 EVENTO_LENS = {
     "detail-type": "Contact Lens Post Call Rules Matched",
-    "time": "2026-11-29T10:05:00Z",
+    "time": datetime.now(UTC).isoformat(),
     "detail": {
         "contactArn": (
             "arn:aws:connect:eu-central-1:000000000000:instance/"
@@ -91,7 +93,7 @@ def test_evento_de_contact_lens_busca_el_objeto(
     respuesta = modulo.handler(EVENTO_LENS, ContextoFalso())
 
     assert respuesta["resultados"] == ["extraida"]
-    assert lector.busquedas == [(ID, date(2026, 11, 29))]
+    assert lector.busquedas == [(ID, datetime.now(UTC).date())]
     assert servicio.llamadas == [(ID, CLAVE)]
 
 
@@ -194,3 +196,56 @@ def test_las_dependencias_reales_se_crean_del_entorno_y_se_cachean(
         assert primera.lector.bucket == "bucket"
     finally:
         modulo.limpiar_cache()
+
+
+@pytest.mark.parametrize("fallo", [DatosInvalidos("x"), SalidaExtractorInvalida("x")])
+def test_fallos_permanentes_se_registran_y_no_se_relanzan(
+    monkeypatch: pytest.MonkeyPatch, fallo: Exception
+) -> None:
+    _con(monkeypatch, _ServicioFalso(fallo), _LectorFalso())
+
+    respuesta = modulo.handler(EVENTO_S3, ContextoFalso())
+
+    assert respuesta["resultados"] == [fallo.codigo]  # type: ignore[attr-defined]
+
+
+def test_en_un_lote_un_fallo_no_impide_procesar_el_resto_y_se_relanza_al_final(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    otra = CLAVE.replace(ID, "11111111-2222-3333-4444-555555555555")
+
+    class _Servicio(_ServicioFalso):
+        def procesar(self, contacto_id: str, clave: str) -> ResumenExtraccion:
+            if contacto_id == ID:
+                self.llamadas.append((contacto_id, clave))
+                raise ErrorExtractor("x")
+            return super().procesar(contacto_id, clave)
+
+    servicio = _Servicio()
+    _con(monkeypatch, servicio, _LectorFalso())
+    evento = {
+        "Records": [
+            {"s3": {"object": {"key": CLAVE}}},
+            {"s3": {"object": {"key": otra}}},
+        ]
+    }
+
+    with pytest.raises(ErrorExtractor):
+        modulo.handler(evento, ContextoFalso())
+
+    assert [c for c, _ in servicio.llamadas] == [
+        ID,
+        "11111111-2222-3333-4444-555555555555",
+    ]
+
+
+def test_si_no_se_pueden_crear_las_dependencias_se_relanza(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _falla() -> None:
+        raise RuntimeError("config")
+
+    monkeypatch.setattr(modulo, "_dependencias", _falla)
+
+    with pytest.raises(RuntimeError):
+        modulo.handler(EVENTO_S3, ContextoFalso())
