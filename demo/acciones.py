@@ -67,19 +67,21 @@ VARIABLES_OBLIGATORIAS = (
 
 TIPOS_ALERTA = ("sos", "fall")
 ZONA_MADRID = ZoneInfo("Europe/Madrid")
-# Misma franja que `core.lanzador` (un test lo comprueba): fuera de ella el
-# lanzador no llama a nadie.
-HORA_MINIMA = hora_del_dia(9, 0)
-# Valor por defecto del fin de la franja; `FRANJA_HORA_FIN` lo mueve (como en
-# el lanzador, que lee la misma variable). Esta carpeta no importa `core/`, así
-# que las reglas del valor se repiten aquí.
-HORA_MAXIMA = hora_del_dia(20, 45)
-_FRANJA_FIN_RANGO = (hora_del_dia(18, 0), hora_del_dia(23, 30))
+# Misma franja por defecto que `core.lanzador` (un test lo comprueba): fuera de
+# ella el lanzador no llama a nadie. Decisión 60: en el MVP son las 24 h; las
+# variables `FRANJA_HORA_INICIO` y `FRANJA_HORA_FIN` (las mismas que lee el
+# lanzador) la estrechan, por ejemplo a 09:00-20:45 en producción. Esta carpeta
+# no importa `core/`, así que las reglas del valor se repiten aquí.
+HORA_MINIMA = hora_del_dia(0, 0)
+HORA_MAXIMA = hora_del_dia(23, 59)
 _PATRON_HORA = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]", re.ASCII)
 logger = logging.getLogger(__name__)
-# Hora de llamada de las personas de la demo que no se han elegido: fuera de la
-# franja, así que el lanzador no las llama.
-HORA_REPOSO = "03:00"
+# Reposo de las personas de la demo que no se han elegido: `call_time = NULL`.
+# El lanzador solo lee y reserva perfiles con `call_time` (no es nulo), así que
+# no las llama a ninguna hora, con cualquier franja (sin migraciones).
+# Con la franja de 24 h del MVP (decisión 60) ya no sirve una hora «fuera de la
+# franja». Margen del frontal alrededor de la medianoche: ver `_MARGEN_MEDIANOCHE`.
+_MARGEN_MEDIANOCHE = (hora_del_dia(23, 45), hora_del_dia(0, 15))
 TIMEOUT_HTTP = 10.0
 ESPERAS_BASE_DESPIERTA = (5.0, 10.0, 15.0)
 MENSAJE_SESION_CADUCADA = (
@@ -107,16 +109,24 @@ _SQL_ALERTA_PROTOCOLO = (
     "now(), CAST(:explanation AS jsonb), CAST(:detail AS jsonb))"
 )
 # La hora sale de la base (no del portátil), un minuto antes para absorber el
-# desfase; `GREATEST` evita caer por debajo de las 09:00 (el lanzador la descarta).
-_SQL_PERFIL_ELEGIDA = (
-    "UPDATE callbot.callbot_profile SET call_time = GREATEST("
-    "CAST(date_trunc('minute', now() AT TIME ZONE 'Europe/Madrid') "
-    "- interval '1 minute' AS time), TIME '09:00'), "
-    "call_days = NULL, active = true, updated_at = now() "
-    "WHERE person_id = CAST(:person_id AS uuid)"
-)
+# desfase; `GREATEST` evita caer por debajo del inicio de la franja (el
+# lanzador la descartaría). La hora es un `time` ya validado.
+
+
+def _sql_perfil_elegida(hora_minima: hora_del_dia) -> str:
+    """Sentencia que deja a la persona elegida llamable ahora mismo."""
+    return (
+        "UPDATE callbot.callbot_profile SET call_time = GREATEST("
+        "CAST(date_trunc('minute', now() AT TIME ZONE 'Europe/Madrid') "
+        f"- interval '1 minute' AS time), TIME '{hora_minima:%H:%M}'), "
+        "call_days = NULL, active = true, updated_at = now() "
+        "WHERE person_id = CAST(:person_id AS uuid)"
+    )
+
+
+_SQL_PERFIL_ELEGIDA = _sql_perfil_elegida(HORA_MINIMA)
 _SQL_REPOSO_ELEGIDA = (
-    "UPDATE callbot.callbot_profile SET call_time = CAST(:reposo AS time), "
+    "UPDATE callbot.callbot_profile SET call_time = NULL, "
     "updated_at = now() WHERE person_id = CAST(:person_id AS uuid)"
 )
 _HOY_MADRID = (
@@ -214,19 +224,34 @@ class Config:
     region: str
     profile: str
     hora_maxima: hora_del_dia = HORA_MAXIMA
+    hora_minima: hora_del_dia = HORA_MINIMA
 
 
-def _franja_hora_fin(entorno: Mapping[str, str]) -> hora_del_dia:
-    """Lee `FRANJA_HORA_FIN` (`HH:MM`, 18:00 a 23:30); si no vale, 20:45."""
-    texto = entorno.get("FRANJA_HORA_FIN", "").strip()
+def _hora_de_entorno(
+    entorno: Mapping[str, str], variable: str, defecto: hora_del_dia, aviso: str
+) -> hora_del_dia:
+    """Lee `HH:MM`; ausente, el valor por defecto; inválida, igual y con aviso."""
+    texto = entorno.get(variable, "").strip()
     if not texto:
-        return HORA_MAXIMA
+        return defecto
     if _PATRON_HORA.fullmatch(texto):
-        hora = hora_del_dia(int(texto[:2]), int(texto[3:]))
-        if _FRANJA_FIN_RANGO[0] <= hora <= _FRANJA_FIN_RANGO[1]:
-            return hora
-    logger.warning("franja_hora_fin_invalida")
-    return HORA_MAXIMA
+        return hora_del_dia(int(texto[:2]), int(texto[3:]))
+    logger.warning(aviso)
+    return defecto
+
+
+def _franja(entorno: Mapping[str, str]) -> tuple[hora_del_dia, hora_del_dia]:
+    """Inicio y fin de la franja; si no son coherentes, las 24 h del MVP."""
+    inicio = _hora_de_entorno(
+        entorno, "FRANJA_HORA_INICIO", HORA_MINIMA, "franja_hora_inicio_invalida"
+    )
+    fin = _hora_de_entorno(
+        entorno, "FRANJA_HORA_FIN", HORA_MAXIMA, "franja_hora_fin_invalida"
+    )
+    if inicio >= fin:
+        logger.warning("franja_horas_incoherentes")
+        return HORA_MINIMA, HORA_MAXIMA
+    return inicio, fin
 
 
 def cargar_config(entorno: Mapping[str, str]) -> Config:
@@ -239,6 +264,7 @@ def cargar_config(entorno: Mapping[str, str]) -> Config:
         )
     if not _HTTPS.match(valores["CALLBOT_API_URL"]):
         raise ConfigIncompleta("CALLBOT_API_URL debe empezar por https://")
+    minima, maxima = _franja(entorno)
     return Config(
         api_url=valores["CALLBOT_API_URL"].rstrip("/"),
         api_key=valores["CALLBOT_API_KEY"],
@@ -248,7 +274,8 @@ def cargar_config(entorno: Mapping[str, str]) -> Config:
         lanzador=valores["LANZADOR_FUNCION"],
         region=valores["AWS_REGION"],
         profile=valores["AWS_PROFILE"],
-        hora_maxima=_franja_hora_fin(entorno),
+        hora_maxima=maxima,
+        hora_minima=minima,
     )
 
 
@@ -521,13 +548,21 @@ class Demo:
         """Prepara la hora y el check-in de hoy e invoca el lanzador."""
         ahora = self._ahora().astimezone(ZONA_MADRID)
         minuto = ahora.time().replace(second=0, microsecond=0)
-        maxima = self._config.hora_maxima
-        if not HORA_MINIMA <= minuto <= maxima:
+        minima, maxima = self._config.hora_minima, self._config.hora_maxima
+        if not minima <= minuto <= maxima:
             return ResultadoCompania(
                 False,
-                f"Fuera de franja: solo se llama de 09:00 a {maxima:%H:%M} "
+                f"Fuera de franja: solo se llama de {minima:%H:%M} a {maxima:%H:%M} "
                 "(hora de Madrid). "
                 "Prueba dentro de ese horario.",
+                fuera_de_franja=True,
+            )
+        if minuto >= _MARGEN_MEDIANOCHE[0] or minuto <= _MARGEN_MEDIANOCHE[1]:
+            return ResultadoCompania(
+                False,
+                "Cerca de la medianoche (de 23:45 a 00:15, hora de Madrid) no se "
+                "puede lanzar: la hora de llamada caería en el día anterior. "
+                "Prueba pasadas las 00:15.",
                 fuera_de_franja=True,
             )
         actual = self.estado_llamada(persona)
@@ -538,7 +573,7 @@ class Demo:
             )
         elegida = _param("person_id", persona.mayor_id, uuid=True)
         try:
-            self._sql(_SQL_PERFIL_ELEGIDA, [elegida])
+            self._sql(_sql_perfil_elegida(minima), [elegida])
             self._dejar_en_reposo(persona)
             for sql in _SQL_BORRAR_CHECKIN:
                 self._sql(sql, [elegida])
@@ -549,7 +584,7 @@ class Demo:
     def _devolver_a_reposo(self, elegida: dict[str, Any]) -> None:
         """Deja la hora de la elegida fuera de la franja; no tapa el error previo."""
         try:
-            self._sql(_SQL_REPOSO_ELEGIDA, [_param("reposo", HORA_REPOSO), elegida])
+            self._sql(_SQL_REPOSO_ELEGIDA, [elegida])
         except ErrorDemo:
             pass
 
@@ -560,11 +595,10 @@ class Demo:
             return
         marcas = ", ".join(f"CAST(:o{i} AS uuid)" for i in range(len(otras)))
         sql = (
-            "UPDATE callbot.callbot_profile SET call_time = CAST(:reposo AS time), "
+            "UPDATE callbot.callbot_profile SET call_time = NULL, "
             f"updated_at = now() WHERE person_id IN ({marcas})"
         )
-        parametros = [_param("reposo", HORA_REPOSO)]
-        parametros += [
+        parametros = [
             _param(f"o{i}", p.mayor_id, uuid=True) for i, p in enumerate(otras)
         ]
         self._sql(sql, parametros)

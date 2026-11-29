@@ -21,7 +21,7 @@
 --
 -- Reaplicable: ON CONFLICT DO NOTHING (o WHERE NOT EXISTS en el consentimiento).
 -- Si cambias un movil despues de cargarlo, no se actualiza: borra esas filas antes.
--- Todas las personas arrancan con call_time 03:00 (fuera de la franja de 9 a 21 h):
+-- Todas las personas arrancan en reposo: call_time NULL (el lanzador no llama a quien no tiene hora):
 -- nadie recibe llamadas por si solo; el frontal pone la hora de la elegida en
 -- "ahora" y deja las demas en reposo.
 -- Sin cast con dos puntos dobles (la Data API los lee como parametro): CAST.
@@ -49,11 +49,11 @@ INSERT INTO callbot.callbot_daily_summary (person_id, day, steps, outings, away_
 INSERT INTO callbot.callbot_daily_summary (person_id, day, steps, outings, away_minutes, inactive_minutes, sleep_minutes, coverage_hours, updated_at) VALUES (CAST('d3e00000-0000-4000-8000-000000000013' AS uuid), CAST(now() AT TIME ZONE 'Europe/Madrid' AS date), 3400, 1, 45, 300, 400, 14.0, now()) ON CONFLICT DO NOTHING;
 
 -- Fichas de llamada: trato, intereses y movil distintos (call_days NULL = todos los dias).
-INSERT INTO callbot.callbot_profile (person_id, mobile_e164, call_time, call_days, address_form, interests) VALUES (CAST('d3e00000-0000-4000-8000-000000000011' AS uuid), '<MOVIL_FRANCISCO>', CAST('03:00' AS time), NULL, 'usted', 'la huerta, el bingo y sus nietos') ON CONFLICT DO NOTHING;
+INSERT INTO callbot.callbot_profile (person_id, mobile_e164, call_time, call_days, address_form, interests) VALUES (CAST('d3e00000-0000-4000-8000-000000000011' AS uuid), '<MOVIL_FRANCISCO>', NULL, NULL, 'usted', 'la huerta, el bingo y sus nietos') ON CONFLICT DO NOTHING;
 
-INSERT INTO callbot.callbot_profile (person_id, mobile_e164, call_time, call_days, address_form, interests) VALUES (CAST('d3e00000-0000-4000-8000-000000000012' AS uuid), '<MOVIL_TOMAS>', CAST('03:00' AS time), NULL, 'tu', 'el futbol, el domino y el mus') ON CONFLICT DO NOTHING;
+INSERT INTO callbot.callbot_profile (person_id, mobile_e164, call_time, call_days, address_form, interests) VALUES (CAST('d3e00000-0000-4000-8000-000000000012' AS uuid), '<MOVIL_TOMAS>', NULL, NULL, 'tu', 'el futbol, el domino y el mus') ON CONFLICT DO NOTHING;
 
-INSERT INTO callbot.callbot_profile (person_id, mobile_e164, call_time, call_days, address_form, interests) VALUES (CAST('d3e00000-0000-4000-8000-000000000013' AS uuid), '<MOVIL_JAIME>', CAST('03:00' AS time), NULL, 'usted', 'la costura, la radio y sus geranios') ON CONFLICT DO NOTHING;
+INSERT INTO callbot.callbot_profile (person_id, mobile_e164, call_time, call_days, address_form, interests) VALUES (CAST('d3e00000-0000-4000-8000-000000000013' AS uuid), '<MOVIL_JAIME>', NULL, NULL, 'usted', 'la costura, la radio y sus geranios') ON CONFLICT DO NOTHING;
 
 -- Contactos de aviso (hito 1): cada familiar, prioridad 1, con su movil.
 INSERT INTO callbot.callbot_alert_contact (person_id, account_id, priority, phone_e164) VALUES (CAST('d3e00000-0000-4000-8000-000000000011' AS uuid), CAST('d3e00000-0000-4000-8000-000000000021' AS uuid), 1, '<MOVIL_FRANCISCO>') ON CONFLICT DO NOTHING;
