@@ -41,3 +41,9 @@ Un check-in de Nova puede escalar con `ServicioEscalado.escalar_checkin(call_id,
 - Reutiliza la reclamación atómica, la caducidad y retoma de E2, la lista blanca, el consentimiento `alert_calls` y los intentos (máx. 3), con `checkin=True` en el repositorio (`purpose = 'checkin'`).
 - La fila hija es un `alert_notice` sin `alert_id`, regla ni severidad, con `parent_call_id`. Exige la migración **0016** del repo de infra; el índice único `(parent_call_id, alert_contact_id, attempt)` impide dos avisos por la misma llamada y intento.
 - `escalar(Escalada)` con un `checkin` sigue siendo `no_aplica` (el guion P7 no escala).
+- **Ventana (la aplica el SQL de la reclamación):** E1 solo reclama una llamada aún en curso (`ended_at IS NULL`) y de menos de `VENTANA_CHECKIN_S` (6 h); E2 solo una que terminó hace menos de 6 h (la transcripción llega tarde). Fuera de ella no se escala (`ya_escalada`).
+
+### Limitaciones conocidas
+
+- Si E1 avisó con un motivo no urgente y E2 detecta después uno urgente, no se vuelve a avisar (la reclamación ya está hecha), como en los protocolos.
+- Los motivos se refieren a lo que pasa ahora, no a hechos pasados: la extracción no debe escalar por algo que la persona cuenta como ya ocurrido.
