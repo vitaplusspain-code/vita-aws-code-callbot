@@ -8,8 +8,8 @@ from datetime import time
 from adapters.aurora import VARIABLES_AURORA
 from core.alerta import ReglasAviso
 from core.errores import ErrorConfiguracion
-from core.horario_alertas import HORA_INICIO_NOCHE
-from core.lanzador import HORA_MAXIMA_CALL_TIME
+from core.horario_alertas import HORA_FIN_NOCHE, HORA_INICIO_NOCHE
+from core.lanzador import HORA_MAXIMA_CALL_TIME, HORA_MINIMA_LLAMADA
 from core.lista_blanca import ListaBlanca
 
 __all__ = [
@@ -19,21 +19,27 @@ __all__ = [
     "VAR_CONNECT_INSTANCE_ARN",
     "VAR_DEMO_ACTIVA",
     "VAR_FLUJO_CONVERSACION",
-    "VAR_FRANJA_HORA_FIN",
-    "VAR_INICIO_NOCHE",
     "VAR_FIN_LLAMADA_ACTIVA",
+    "VAR_FIN_NOCHE",
+    "VAR_FRANJA_HORA_FIN",
+    "VAR_FRANJA_HORA_INICIO",
+    "VAR_INICIO_NOCHE",
     "VAR_LISTA_BLANCA",
     "VAR_LLAMADAS_ACTIVAS",
+    "VAR_NOCHE_P3_ACTIVA",
     "VAR_PROTOCOLOS_ACTIVOS",
     "VAR_REGLAS_SIEMPRE",
     "aurora_configurada",
     "demo_activa",
     "flujo_conversacion_valido",
-    "franja_hora_fin",
-    "inicio_noche",
     "fin_llamada_activa",
+    "fin_noche",
+    "franja_hora_fin",
+    "franja_hora_inicio",
+    "inicio_noche",
     "lista_blanca_desde_entorno",
     "llamadas_activas",
+    "noche_p3_activa",
     "protocolos_activos",
     "reglas_desde_entorno",
 ]
@@ -53,12 +59,13 @@ VAR_CONNECT_INSTANCE_ARN = "CONNECT_INSTANCE_ARN"
 VAR_FIN_LLAMADA_ACTIVA = "FIN_LLAMADA_ACTIVA"
 VAR_ANTIGUEDAD_MAXIMA = "ANTIGUEDAD_MAXIMA_SEGUNDOS"
 VAR_REGLAS_SIEMPRE = "REGLAS_SIEMPRE"
+VAR_FRANJA_HORA_INICIO = "FRANJA_HORA_INICIO"
 VAR_FRANJA_HORA_FIN = "FRANJA_HORA_FIN"
+VAR_NOCHE_P3_ACTIVA = "NOCHE_P3_ACTIVA"
 VAR_INICIO_NOCHE = "INICIO_NOCHE"
-# Igual que `AllowedPattern` de `FranjaHoraFin` e `InicioNoche` en la plantilla.
+VAR_FIN_NOCHE = "FIN_NOCHE"
+# Igual que `AllowedPattern` de los parámetros de hora de la plantilla.
 _PATRON_HORA = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]", re.ASCII)
-_FRANJA_FIN_MINIMA, _FRANJA_FIN_MAXIMA = time(18, 0), time(23, 30)
-_INICIO_NOCHE_MINIMO, _INICIO_NOCHE_MAXIMO = time(20, 0), time(23, 59)
 ANTIGUEDAD_POR_DEFECTO_SEGUNDOS = 900
 # Igual que el máximo de la plantilla SAM (un día).
 ANTIGUEDAD_TOPE_SEGUNDOS = 86400
@@ -179,39 +186,89 @@ def _hora_opcional(texto: str) -> time | None:
     return time(int(texto[:2]), int(texto[3:]))
 
 
-def franja_hora_fin(entorno: Mapping[str, str]) -> time:
-    """Fin de la franja del check-in (`FRANJA_HORA_FIN`, `HH:MM`, 18:00 a 23:30).
+def _hora_de_variable(
+    entorno: Mapping[str, str], variable: str, defecto: time, aviso: str
+) -> time:
+    """Lee una hora `HH:MM`; ausente o vacía, `defecto`; inválida, `defecto` y aviso.
 
-    Opcional: ausente o vacía, 20:45. Si el valor no es válido o queda fuera de
-    rango, se usa 20:45 y se anota un aviso sin el valor.
+    El aviso del log nunca lleva el valor.
     """
-    texto = entorno.get(VAR_FRANJA_HORA_FIN, "").strip()
+    texto = entorno.get(variable, "").strip()
     if not texto:
-        return HORA_MAXIMA_CALL_TIME
+        return defecto
     hora = _hora_opcional(texto)
-    if hora is None or not _FRANJA_FIN_MINIMA <= hora <= _FRANJA_FIN_MAXIMA:
-        logger.warning("franja_hora_fin_invalida")
-        return HORA_MAXIMA_CALL_TIME
+    if hora is None:
+        logger.warning(aviso)
+        return defecto
     return hora
+
+
+def _franja(entorno: Mapping[str, str]) -> tuple[time, time]:
+    """Inicio y fin de la franja del check-in; incoherentes, las 24 h del MVP."""
+    inicio = _hora_de_variable(
+        entorno,
+        VAR_FRANJA_HORA_INICIO,
+        HORA_MINIMA_LLAMADA,
+        "franja_hora_inicio_invalida",
+    )
+    fin = _hora_de_variable(
+        entorno, VAR_FRANJA_HORA_FIN, HORA_MAXIMA_CALL_TIME, "franja_hora_fin_invalida"
+    )
+    if inicio >= fin:
+        logger.warning("franja_horas_incoherentes")
+        return HORA_MINIMA_LLAMADA, HORA_MAXIMA_CALL_TIME
+    return inicio, fin
+
+
+def franja_hora_inicio(entorno: Mapping[str, str]) -> time:
+    """Inicio de la franja del check-in (`FRANJA_HORA_INICIO`, `HH:MM`, 00:00-23:59).
+
+    Opcional: ausente o vacía, 00:00 (MVP, sin límite). Debe ser menor que el fin
+    de la franja; si no, o si no es válida, se usan 00:00 y 23:59 y se anota un
+    aviso sin el valor. En producción, 09:00.
+    """
+    return _franja(entorno)[0]
+
+
+def franja_hora_fin(entorno: Mapping[str, str]) -> time:
+    """Fin de la franja del check-in (`FRANJA_HORA_FIN`, `HH:MM`, 00:00-23:59).
+
+    Opcional: ausente o vacía, 23:59 (MVP, sin límite). Mismas reglas que
+    `franja_hora_inicio`. En producción, 20:45.
+    """
+    return _franja(entorno)[1]
+
+
+def noche_p3_activa(entorno: Mapping[str, str]) -> bool:
+    """Indica si P3 respeta la noche: `NOCHE_P3_ACTIVA` en `true` (MVP: `false`).
+
+    Ausente, vacía o inválida es `false` (P3 llama siempre); una inválida se
+    anota en el log sin el valor.
+    """
+    texto = entorno.get(VAR_NOCHE_P3_ACTIVA, "").strip().lower()
+    if texto in ("", "false"):
+        return False
+    if texto == "true":
+        return True
+    logger.warning("noche_p3_activa_invalida")
+    return False
 
 
 def inicio_noche(entorno: Mapping[str, str]) -> time:
-    """Inicio de la noche de P3 (`INICIO_NOCHE`, `HH:MM`, 20:00 a 23:59).
+    """Inicio de la noche de P3 (`INICIO_NOCHE`, `HH:MM`); solo cuenta si está activa.
 
-    Opcional: ausente o vacía, 21:00. Nunca puede ser anterior a la franja
-    efectiva del check-in (`franja_hora_fin`). Si el valor no es válido, se usa
-    21:00 y se anota un aviso sin el valor.
+    Opcional: ausente o vacía, 21:00. Inválida: 21:00 y aviso sin el valor.
     """
-    texto = entorno.get(VAR_INICIO_NOCHE, "").strip()
-    if not texto:
-        return HORA_INICIO_NOCHE
-    hora = _hora_opcional(texto)
-    valida = (
-        hora is not None
-        and _INICIO_NOCHE_MINIMO <= hora <= _INICIO_NOCHE_MAXIMO
-        and hora >= franja_hora_fin(entorno)
+    return _hora_de_variable(
+        entorno, VAR_INICIO_NOCHE, HORA_INICIO_NOCHE, "inicio_noche_invalido"
     )
-    if not valida:
-        logger.warning("inicio_noche_invalido")
-        return HORA_INICIO_NOCHE
-    return hora
+
+
+def fin_noche(entorno: Mapping[str, str]) -> time:
+    """Fin de la noche de P3 (`FIN_NOCHE`, `HH:MM`); solo cuenta si está activa.
+
+    Opcional: ausente o vacía, 09:00. Inválida: 09:00 y aviso sin el valor.
+    """
+    return _hora_de_variable(
+        entorno, VAR_FIN_NOCHE, HORA_FIN_NOCHE, "fin_noche_invalido"
+    )

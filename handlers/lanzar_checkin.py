@@ -25,6 +25,7 @@ from core.errores import ErrorCallbot
 from core.lanzador import ServicioCheckin
 from handlers.config import (
     franja_hora_fin,
+    franja_hora_inicio,
     lista_blanca_desde_entorno,
     llamadas_activas,
 )
@@ -53,6 +54,7 @@ def _servicio() -> ServicioCheckin:
         lista_blanca=lista_blanca,
         despertador=DespertadorLambda.desde_entorno(os.environ),
         hora_maxima=franja_hora_fin(os.environ),
+        hora_minima=franja_hora_inicio(os.environ),
     )
 
 

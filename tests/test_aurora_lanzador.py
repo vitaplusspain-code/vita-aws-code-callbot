@@ -221,8 +221,8 @@ def test_un_fallo_de_aws_se_traduce_a_error_base_datos() -> None:
 
 def test_la_reserva_exige_el_call_time_dentro_de_la_franja() -> None:
     assert modulo.SQL_EN_FRANJA in modulo.SQL_RESERVAR_CHECKIN
-    assert "cp.call_time >= TIME '09:00'" in modulo.SQL_EN_FRANJA
-    assert "cp.call_time <= TIME '20:45'" in modulo.SQL_EN_FRANJA
+    assert "cp.call_time >= TIME '00:00'" in modulo.SQL_EN_FRANJA
+    assert "cp.call_time <= TIME '23:59'" in modulo.SQL_EN_FRANJA
 
 
 def test_la_reserva_aplica_el_tope_diario_de_checkins() -> None:
@@ -286,19 +286,54 @@ def test_el_error_no_refleja_el_mensaje_de_la_base() -> None:
 # --- franja configurable (hotfix 1.0.1) ---------------------------------------
 
 
-def test_la_sentencia_por_defecto_es_la_de_la_hora_maxima_de_siempre() -> None:
-    assert modulo.sql_reservar_checkin(time(20, 45)) == modulo.SQL_RESERVAR_CHECKIN
-    assert modulo.sql_en_franja(time(20, 45)) == modulo.SQL_EN_FRANJA
+def test_la_sentencia_por_defecto_es_la_de_las_24_horas_del_mvp() -> None:
+    assert modulo.sql_reservar_checkin(time(23, 59)) == modulo.SQL_RESERVAR_CHECKIN
+    assert modulo.sql_en_franja(time(23, 59)) == modulo.SQL_EN_FRANJA
+    assert (
+        modulo.sql_reservar_checkin(time(23, 59), time(0, 0))
+        == modulo.SQL_RESERVAR_CHECKIN
+    )
+
+
+def test_la_sentencia_de_produccion_lleva_las_09_00_y_las_20_45() -> None:
+    sql = modulo.sql_reservar_checkin(time(20, 45), time(9, 0))
+
+    assert "cp.call_time >= TIME '09:00'" in sql
+    assert "cp.call_time <= TIME '20:45'" in sql
+    assert "23:59" not in sql
+    assert "00:00" not in sql
 
 
 def test_la_sentencia_lleva_la_hora_maxima_pedida() -> None:
     sql = modulo.sql_reservar_checkin(time(22, 30))
 
     assert "cp.call_time <= TIME '22:30'" in sql
-    assert "20:45" not in sql
-    assert "cp.call_time >= TIME '09:00'" in sql
+    assert "23:59" not in sql
+    assert "cp.call_time >= TIME '00:00'" in sql
     assert modulo.SQL_BAJO_TOPE in sql
     assert sql.startswith("INSERT INTO callbot.callbot_call")
+
+
+def test_reservar_usa_la_hora_minima_de_la_reserva() -> None:
+    cliente = _cliente()
+    reserva = ReservaCheckin(
+        RESERVA.call_id,
+        RESERVA.candidato,
+        RESERVA.version_guion,
+        time(20, 45),
+        time(9, 0),
+    )
+    with Stubber(cliente) as stubber:
+        _escritura(
+            stubber,
+            modulo.sql_reservar_checkin(time(20, 45), time(9, 0)),
+            PARAMS_RESERVA,
+            1,
+        )
+
+        assert _adaptador(cliente).reservar_llamada(reserva) is True
+
+        stubber.assert_no_pending_responses()
 
 
 def test_reservar_usa_la_hora_maxima_de_la_reserva() -> None:
@@ -314,3 +349,12 @@ def test_reservar_usa_la_hora_maxima_de_la_reserva() -> None:
         assert _adaptador(cliente).reservar_llamada(reserva) is True
 
         stubber.assert_no_pending_responses()
+
+
+# --- reposo de la demo: `call_time` NULL no entra nunca ---------------------------
+
+
+def test_la_lectura_y_la_reserva_excluyen_los_perfiles_sin_call_time() -> None:
+    assert "cp.call_time IS NOT NULL" in modulo.SQL_CANDIDATOS
+    # En SQL, NULL >= x es desconocido: la reserva tampoco los deja pasar.
+    assert "cp.call_time >= TIME" in modulo.SQL_RESERVAR_CHECKIN

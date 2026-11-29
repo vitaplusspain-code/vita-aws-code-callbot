@@ -73,13 +73,13 @@ _SIN_CHECKIN_HOY = (
 _PERFIL_LLAMABLE = f"cp.active AND {_CONSENTIMIENTO_VIGENTE} AND {_SIN_CHECKIN_HOY}"
 
 
-def sql_en_franja(hora_maxima: time) -> str:
+def sql_en_franja(hora_maxima: time, hora_minima: time = HORA_MINIMA_LLAMADA) -> str:
     """Franja permitida del `call_time` del perfil (límites incluidos).
 
-    `hora_maxima` es un `time` ya validado: solo aporta dígitos al SQL.
+    Las horas son `time` ya validados: solo aportan dígitos al SQL.
     """
     return (
-        f"(cp.call_time >= TIME '{HORA_MINIMA_LLAMADA:%H:%M}' "
+        f"(cp.call_time >= TIME '{hora_minima:%H:%M}' "
         f"AND cp.call_time <= TIME '{hora_maxima:%H:%M}')"
     )
 
@@ -116,11 +116,13 @@ _SQL_RESERVAR_CHECKIN_ANTES_DE_FRANJA = (
 )
 
 
-def sql_reservar_checkin(hora_maxima: time) -> str:
-    """Sentencia de reserva con la franja que acaba en `hora_maxima`."""
+def sql_reservar_checkin(
+    hora_maxima: time, hora_minima: time = HORA_MINIMA_LLAMADA
+) -> str:
+    """Sentencia de reserva con la franja de `hora_minima` a `hora_maxima`."""
     return (
         _SQL_RESERVAR_CHECKIN_ANTES_DE_FRANJA
-        + f"AND {sql_en_franja(hora_maxima)} AND {SQL_BAJO_TOPE} AND "
+        + f"AND {sql_en_franja(hora_maxima, hora_minima)} AND {SQL_BAJO_TOPE} AND "
         + _PERFIL_LLAMABLE
     )
 
@@ -178,7 +180,8 @@ class AuroraLanzador(ClienteDataApi):
         ]
         try:
             escritas = self._escribir(
-                sql_reservar_checkin(reserva.hora_maxima), parametros
+                sql_reservar_checkin(reserva.hora_maxima, reserva.hora_minima),
+                parametros,
             )
         except ErrorUnicidad as error:
             if error.restriccion == INDICE_CHECKIN_DIA:

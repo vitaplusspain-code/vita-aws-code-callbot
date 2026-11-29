@@ -27,7 +27,11 @@ from core.avisar import (
     _validar_alert_id,
 )
 from core.errores import ErrorBaseDatos, ErrorCanal
-from core.horario_alertas import HORA_INICIO_NOCHE, llamar_a_la_persona
+from core.horario_alertas import (
+    HORA_FIN_NOCHE,
+    HORA_INICIO_NOCHE,
+    llamar_a_la_persona,
+)
 from core.lanzador import PERMISO_LLAMADAS, CanalCheckin
 from core.lista_blanca import ListaBlanca
 from core.protocolos.catalogo import protocolo_para_alerta
@@ -77,6 +81,18 @@ class ServicioAlerta:
     ahora: Callable[[], datetime] = _ahora
     nuevo_id: Callable[[], str] = _uuid_nuevo
     inicio_noche: time = HORA_INICIO_NOCHE
+    fin_noche: time = HORA_FIN_NOCHE
+    # MVP (decisión 60): P3 llama a cualquier hora; en producción, `True`.
+    noche_p3_activa: bool = False
+
+    def _llama_a_esta_hora(self, codigo_protocolo: str) -> bool:
+        return llamar_a_la_persona(
+            codigo_protocolo,
+            self.ahora(),
+            self.inicio_noche,
+            self.fin_noche,
+            noche_activa=self.noche_p3_activa,
+        )
 
     def atender(self, alert_id: str) -> Desenlace:
         """Llama a la persona si la alerta tiene protocolo; si no, al familiar.
@@ -97,7 +113,7 @@ class ServicioAlerta:
             return self.aviso.avisar_alerta_leida(alerta)
         if not es_reciente(alerta, self.reglas):
             return Desenlace(Resultado.ANTIGUA)
-        if not llamar_a_la_persona(protocolo.codigo, self.ahora(), self.inicio_noche):
+        if not self._llama_a_esta_hora(protocolo.codigo):
             return self._registrar_de_noche(alerta, protocolo)
         return self._llamar_a_la_persona(alerta, protocolo)
 

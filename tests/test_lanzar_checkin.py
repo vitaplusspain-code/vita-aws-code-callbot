@@ -452,45 +452,89 @@ def test_los_logs_de_core_y_adapters_salen_por_el_logger_del_handler(
     assert modulo.logger.registered_handler in registro.handlers
 
 
-# --- franja configurable (hotfix 1.0.1) ----------------------------------------
+# --- franja configurable (hotfix 1.0.1, decisión 60) ---------------------------
 
 
-def test_sin_variable_el_servicio_usa_las_20_45(
+def test_sin_variables_el_servicio_llama_las_24_horas(
     mundo: tuple[AuroraFalsa, ConnectFalso],
 ) -> None:
-    assert modulo._servicio().hora_maxima == time(20, 45)
+    servicio = modulo._servicio()
+
+    assert servicio.hora_minima == time(0, 0)
+    assert servicio.hora_maxima == time(23, 59)
 
 
-def test_franja_hora_fin_llega_al_servicio(
+def test_la_franja_de_produccion_llega_al_servicio(
     mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FRANJA_HORA_FIN", "22:30")
+    monkeypatch.setenv("FRANJA_HORA_INICIO", "09:00")
+    monkeypatch.setenv("FRANJA_HORA_FIN", "20:45")
 
-    assert modulo._servicio().hora_maxima == time(22, 30)
+    servicio = modulo._servicio()
+
+    assert servicio.hora_minima == time(9, 0)
+    assert servicio.hora_maxima == time(20, 45)
 
 
-def test_con_franja_ampliada_se_llama_a_las_22_15_y_se_reserva_con_esa_franja(
+def test_en_el_mvp_se_llama_a_las_03_00_y_se_reserva_con_la_franja_completa(
     mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     aurora, connect = mundo
-    aurora.filas = [{**_fila(1, TELEFONO), "hora": "22:15"}]
-    monkeypatch.setenv("FRANJA_HORA_FIN", "22:30")
-    # 21:20 UTC = 22:20 en Madrid (invierno), dentro de la ventana de las 22:15.
+    aurora.filas = [{**_fila(1, TELEFONO), "hora": "03:00"}]
+    # 02:10 UTC = 03:10 en Madrid (invierno), dentro de la ventana de las 03:00.
     monkeypatch.setattr(
-        modulo, "_ahora", lambda: datetime(2026, 11, 16, 21, 20, tzinfo=UTC)
+        modulo, "_ahora", lambda: datetime(2026, 11, 16, 2, 10, tzinfo=UTC)
     )
 
     respuesta = _lanzar()
 
     assert respuesta["llamadas"] == 1
     assert len(connect.llamadas) == 1
-    assert SQL_RESERVAR_CHECKIN not in aurora.sentencias  # franja distinta
-    assert any("cp.call_time <= TIME '22:30'" in s for s in aurora.sentencias)
+    assert SQL_RESERVAR_CHECKIN in aurora.sentencias
 
 
-def test_con_franja_invalida_el_servicio_usa_las_20_45(
+def test_con_la_franja_de_produccion_no_se_llama_a_las_03_00(
     mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    aurora, connect = mundo
+    aurora.filas = [{**_fila(1, TELEFONO), "hora": "03:00"}]
+    monkeypatch.setenv("FRANJA_HORA_INICIO", "09:00")
+    monkeypatch.setenv("FRANJA_HORA_FIN", "20:45")
+    monkeypatch.setattr(
+        modulo, "_ahora", lambda: datetime(2026, 11, 16, 2, 10, tzinfo=UTC)
+    )
+
+    respuesta = _lanzar()
+
+    assert respuesta["llamadas"] == 0
+    assert connect.llamadas == []
+
+
+def test_con_la_franja_de_produccion_se_reserva_con_esa_franja(
+    mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aurora, connect = mundo
+    aurora.filas = [{**_fila(1, TELEFONO), "hora": "12:00"}]
+    monkeypatch.setenv("FRANJA_HORA_INICIO", "09:00")
+    monkeypatch.setenv("FRANJA_HORA_FIN", "20:45")
+    monkeypatch.setattr(
+        modulo, "_ahora", lambda: datetime(2026, 11, 16, 11, 10, tzinfo=UTC)
+    )
+
+    respuesta = _lanzar()
+
+    assert respuesta["llamadas"] == 1
+    assert SQL_RESERVAR_CHECKIN not in aurora.sentencias
+    assert any("cp.call_time <= TIME '20:45'" in s for s in aurora.sentencias)
+    assert any("cp.call_time >= TIME '09:00'" in s for s in aurora.sentencias)
+
+
+def test_con_franja_invalida_el_servicio_usa_las_24_horas(
+    mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FRANJA_HORA_INICIO", "pronto")
     monkeypatch.setenv("FRANJA_HORA_FIN", "tarde")
 
-    assert modulo._servicio().hora_maxima == time(20, 45)
+    servicio = modulo._servicio()
+
+    assert (servicio.hora_minima, servicio.hora_maxima) == (time(0, 0), time(23, 59))

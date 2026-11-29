@@ -2,6 +2,7 @@ import logging
 from dataclasses import replace
 from datetime import UTC, datetime, time
 from itertools import count
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -29,6 +30,7 @@ from tests.dobles_lanzador import (
 
 TEL = "+34611111111"
 TEL_2 = "+34622222222"
+_MADRID = ZoneInfo("Europe/Madrid")
 # 2026-11-16 es lunes. En noviembre Madrid va en UTC+1.
 LUNES_18_00 = datetime(2026, 11, 16, 17, 0, tzinfo=UTC)
 LUNES_18_10 = datetime(2026, 11, 16, 17, 10, tzinfo=UTC)
@@ -127,9 +129,23 @@ def test_ahora_sin_zona_horaria_se_rechaza() -> None:
 # --- Franja horaria permitida (call_time) -------------------------------------
 
 
-def test_la_franja_del_call_time_es_de_09_00_a_20_45() -> None:
-    assert HORA_MINIMA_LLAMADA == time(9, 0)
-    assert HORA_MAXIMA_CALL_TIME == time(20, 45)
+def test_la_franja_del_mvp_son_las_24_horas() -> None:
+    assert HORA_MINIMA_LLAMADA == time(0, 0)
+    assert HORA_MAXIMA_CALL_TIME == time(23, 59)
+
+
+def _en_madrid(hora: time) -> datetime:
+    """Lunes 2026-11-16 a esa hora de Madrid (invierno, UTC+1)."""
+    local = datetime.combine(datetime(2026, 11, 16).date(), hora, tzinfo=_MADRID)
+    return local.astimezone(UTC)
+
+
+@pytest.mark.parametrize(
+    "hora",
+    [time(0, 0), time(3, 0), time(8, 59), time(12, 0), time(20, 50), time(23, 45)],
+)
+def test_en_el_mvp_se_llama_a_cualquier_hora_del_dia(hora: time) -> None:
+    assert toca_llamar(_candidato(hora=hora), _en_madrid(hora)) is True
 
 
 @pytest.mark.parametrize(
@@ -143,25 +159,58 @@ def test_la_franja_del_call_time_es_de_09_00_a_20_45() -> None:
         (time(23, 45), False),
     ],
 )
-def test_solo_llama_si_el_call_time_esta_en_la_franja(
+def test_con_la_franja_de_produccion_solo_llama_de_09_00_a_20_45(
     hora: time, esperado: bool
 ) -> None:
-    # Noviembre: Madrid = UTC+1; se prueba justo a la hora del perfil.
-    ahora = datetime(2026, 11, 16, hora.hour - 1, hora.minute, tzinfo=UTC)
+    resultado = toca_llamar(
+        _candidato(hora=hora),
+        _en_madrid(hora),
+        hora_maxima=time(20, 45),
+        hora_minima=time(9, 0),
+    )
 
-    assert toca_llamar(_candidato(hora=hora), ahora) is esperado
+    assert resultado is esperado
 
 
-def test_a_las_tres_de_la_madrugada_nunca_llama() -> None:
+def test_a_las_tres_de_la_madrugada_llama_en_el_mvp_y_no_en_produccion() -> None:
     ahora = datetime(2026, 11, 16, 2, 0, tzinfo=UTC)  # 03:00 en Madrid
 
-    assert not toca_llamar(_candidato(hora=time(3, 0)), ahora)
+    assert toca_llamar(_candidato(hora=time(3, 0)), ahora)
+    assert not toca_llamar(_candidato(hora=time(3, 0)), ahora, time(20, 45), time(9, 0))
 
 
 def test_el_ultimo_disparo_de_las_20_45_llama_al_perfil_de_las_20_45() -> None:
     ahora = datetime(2026, 11, 16, 19, 45, tzinfo=UTC)  # 20:45 en Madrid
 
     assert toca_llamar(_candidato(hora=time(20, 45)), ahora)
+
+
+# --- Medianoche: la ventana de 30 min no cruza al día siguiente ---------------
+
+
+def test_la_ventana_se_corta_a_medianoche_y_no_pasa_al_dia_siguiente() -> None:
+    candidato = _candidato(hora=time(23, 50))
+
+    assert toca_llamar(candidato, _en_madrid(time(23, 50)))
+    assert toca_llamar(candidato, _en_madrid(time(23, 59)))
+    # 00:00 del martes ya es otro día: no se llama (evita un segundo check-in).
+    martes = datetime(2026, 11, 16, 23, 0, tzinfo=UTC)
+    assert not toca_llamar(candidato, martes)
+
+
+def test_con_un_disparo_cada_15_minutos_un_call_time_de_23_50_no_se_llama() -> None:
+    candidato = _candidato(hora=time(23, 50))
+    disparos = [time(23, 30), time(23, 45)]
+
+    assert not any(toca_llamar(candidato, _en_madrid(d)) for d in disparos)
+
+
+def test_un_call_time_de_las_23_45_se_llama_en_el_ultimo_disparo_del_dia() -> None:
+    assert toca_llamar(_candidato(hora=time(23, 45)), _en_madrid(time(23, 45)))
+
+
+def test_el_primer_disparo_del_dia_llama_al_perfil_de_las_00_00() -> None:
+    assert toca_llamar(_candidato(hora=time(0, 0)), _en_madrid(time(0, 0)))
 
 
 # --- ServicioCheckin ---------------------------------------------------------
@@ -514,11 +563,11 @@ def test_sin_despertador_el_lanzamiento_es_el_de_siempre() -> None:
 # --- hora máxima configurable (hotfix 1.0.1) ----------------------------------
 
 
-def test_la_hora_maxima_por_defecto_es_la_de_siempre() -> None:
+def test_la_hora_maxima_por_defecto_no_limita_en_el_mvp() -> None:
     tarde = _candidato(hora=time(21, 0))
 
-    assert not toca_llamar(tarde, datetime(2026, 11, 16, 20, 0, tzinfo=UTC))
-    assert not toca_llamar(_candidato(hora=time(20, 46)), _a_las(20, 46))
+    assert toca_llamar(tarde, datetime(2026, 11, 16, 20, 0, tzinfo=UTC))
+    assert toca_llamar(_candidato(hora=time(20, 46)), _a_las(20, 46))
 
 
 def _a_las(hora: int, minuto: int) -> datetime:
@@ -529,7 +578,7 @@ def _a_las(hora: int, minuto: int) -> datetime:
 def test_con_hora_maxima_ampliada_toca_a_quien_antes_quedaba_fuera() -> None:
     candidato = _candidato(hora=time(22, 15))
 
-    assert not toca_llamar(candidato, _a_las(22, 15))
+    assert not toca_llamar(candidato, _a_las(22, 15), hora_maxima=time(20, 45))
     assert toca_llamar(candidato, _a_las(22, 15), hora_maxima=time(22, 30))
 
 
@@ -552,13 +601,39 @@ def test_el_servicio_usa_su_hora_maxima() -> None:
     assert resumen.llamadas == 1
 
 
-def test_el_servicio_por_defecto_no_llama_pasada_la_hora_maxima() -> None:
+def test_el_servicio_con_franja_de_produccion_no_llama_pasada_la_hora_maxima() -> None:
     repo = RepositorioDiarioFalso([_candidato(hora=time(22, 15))])
-    canal = CanalCheckinFalso()
+    servicio = replace(
+        _servicio(repo, CanalCheckinFalso()),
+        hora_maxima=time(20, 45),
+        hora_minima=time(9, 0),
+    )
 
-    resumen = _servicio(repo, canal).lanzar(_a_las(22, 15))
+    assert servicio.lanzar(_a_las(22, 15)).llamadas == 0
 
-    assert resumen.llamadas == 0
+
+def test_el_servicio_por_defecto_llama_a_cualquier_hora() -> None:
+    repo = RepositorioDiarioFalso([_candidato(hora=time(3, 0))])
+
+    resumen = _servicio(repo, CanalCheckinFalso()).lanzar(_a_las(3, 0))
+
+    assert resumen.llamadas == 1
+
+
+def test_el_servicio_con_hora_minima_no_llama_antes() -> None:
+    repo = RepositorioDiarioFalso([_candidato(hora=time(8, 0))])
+    servicio = replace(_servicio(repo, CanalCheckinFalso()), hora_minima=time(9, 0))
+
+    assert servicio.lanzar(_a_las(8, 0)).llamadas == 0
+
+
+def test_la_reserva_lleva_la_hora_minima_del_servicio() -> None:
+    repo = RepositorioDiarioFalso([_candidato(hora=time(9, 15))])
+    servicio = replace(_servicio(repo, CanalCheckinFalso()), hora_minima=time(9, 0))
+
+    servicio.lanzar(_a_las(9, 15))
+
+    assert repo.reservas[0].hora_minima == time(9, 0)
 
 
 def test_la_reserva_lleva_la_hora_maxima_del_servicio() -> None:
@@ -568,3 +643,37 @@ def test_la_reserva_lleva_la_hora_maxima_del_servicio() -> None:
     servicio.lanzar(_a_las(22, 15))
 
     assert repo.reservas[0].hora_maxima == time(22, 30)
+
+
+# --- reposo de la demo: sin `call_time` no se llama a ninguna hora (franja del MVP)
+
+
+class _RepositorioComoElSql(RepositorioDiarioFalso):
+    """Lee solo perfiles con hora, como `SQL_CANDIDATOS` (`call_time IS NOT NULL`)."""
+
+    def __init__(self, perfiles: list[tuple[int, time | None]]) -> None:
+        super().__init__([_candidato(n, hora=h) for n, h in perfiles if h is not None])
+
+
+@pytest.mark.parametrize("hora", [time(3, 0), time(3, 15), time(12, 0)])
+def test_con_la_franja_del_mvp_nadie_en_reposo_se_llama_a_ninguna_hora(
+    hora: time,
+) -> None:
+    # La persona 1 está elegida (con hora); las 2 y 3 están en reposo (NULL).
+    repo = _RepositorioComoElSql([(1, None), (2, None), (3, None)])
+    canal = CanalCheckinFalso()
+
+    resumen = _servicio(repo, canal).lanzar(_en_madrid(hora))
+
+    assert resumen.llamadas == 0
+    assert repo.reservas == []
+
+
+@pytest.mark.parametrize("hora", [time(3, 0), time(3, 15), time(12, 0)])
+def test_solo_se_llama_a_la_elegida_y_no_a_las_de_reposo(hora: time) -> None:
+    repo = _RepositorioComoElSql([(1, hora), (2, None), (3, None)])
+
+    resumen = _servicio(repo, CanalCheckinFalso()).lanzar(_en_madrid(hora))
+
+    assert resumen.llamadas == 1
+    assert [r.candidato.person_id for r in repo.reservas] == [_persona(1)]

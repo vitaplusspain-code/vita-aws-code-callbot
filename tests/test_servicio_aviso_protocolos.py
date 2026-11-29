@@ -294,33 +294,62 @@ class _Contexto:
     aws_request_id = "req-1"
 
 
-# --- inicio de la noche configurable (hotfix 1.0.1) -----------------------------
+# --- horarios configurables (hotfix 1.0.1, decisión 60) -------------------------
 
 
-def test_el_servicio_de_protocolos_lee_inicio_noche_del_entorno(
+def test_sin_variables_el_servicio_de_protocolos_no_tiene_regla_de_noche(
     entorno: Entorno, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _activar(monkeypatch, "P2,P3,P4")
-    monkeypatch.setenv("FRANJA_HORA_FIN", "22:30")
+    for variable in ("NOCHE_P3_ACTIVA", "INICIO_NOCHE", "FIN_NOCHE"):
+        monkeypatch.delenv(variable, raising=False)
+
+    servicio = modulo.servicio_alerta()
+
+    assert servicio.noche_p3_activa is False
+    assert servicio.inicio_noche == time(21, 0)
+    assert servicio.fin_noche == time(9, 0)
+
+
+def test_con_los_valores_de_produccion_la_noche_de_p3_queda_activa(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.setenv("NOCHE_P3_ACTIVA", "true")
+    monkeypatch.setenv("INICIO_NOCHE", "21:00")
+    monkeypatch.setenv("FIN_NOCHE", "09:00")
+
+    servicio = modulo.servicio_alerta()
+
+    assert servicio.noche_p3_activa is True
+    assert servicio.inicio_noche == time(21, 0)
+    assert servicio.fin_noche == time(9, 0)
+
+
+def test_el_servicio_de_protocolos_lee_las_horas_de_la_noche_del_entorno(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.setenv("NOCHE_P3_ACTIVA", "true")
     monkeypatch.setenv("INICIO_NOCHE", "23:00")
+    monkeypatch.setenv("FIN_NOCHE", "07:30")
 
-    assert modulo.servicio_alerta().inicio_noche == time(23, 0)
+    servicio = modulo.servicio_alerta()
+
+    assert servicio.inicio_noche == time(23, 0)
+    assert servicio.fin_noche == time(7, 30)
 
 
-def test_sin_variables_el_servicio_de_protocolos_usa_las_21_00(
+def test_con_valores_invalidos_el_servicio_usa_los_del_mvp(
     entorno: Entorno, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _activar(monkeypatch, "P2,P3,P4")
-    monkeypatch.delenv("INICIO_NOCHE", raising=False)
-    monkeypatch.delenv("FRANJA_HORA_FIN", raising=False)
-
-    assert modulo.servicio_alerta().inicio_noche == time(21, 0)
-
-
-def test_con_inicio_noche_invalido_el_servicio_usa_las_21_00(
-    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.setenv("NOCHE_P3_ACTIVA", "quizas")
     monkeypatch.setenv("INICIO_NOCHE", "madrugada")
+    monkeypatch.setenv("FIN_NOCHE", "25:00")
 
-    assert modulo.servicio_alerta().inicio_noche == time(21, 0)
+    servicio = modulo.servicio_alerta()
+
+    assert servicio.noche_p3_activa is False
+    assert servicio.inicio_noche == time(21, 0)
+    assert servicio.fin_noche == time(9, 0)
