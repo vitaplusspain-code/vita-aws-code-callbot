@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Iterator
+from datetime import time
 from typing import Any
 
 import pytest
@@ -291,3 +292,35 @@ class _Contexto:
     memory_limit_in_mb = 128
     invoked_function_arn = "arn:aws:lambda:eu-west-1:000000000000:function:f"
     aws_request_id = "req-1"
+
+
+# --- inicio de la noche configurable (hotfix 1.0.1) -----------------------------
+
+
+def test_el_servicio_de_protocolos_lee_inicio_noche_del_entorno(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.setenv("FRANJA_HORA_FIN", "22:30")
+    monkeypatch.setenv("INICIO_NOCHE", "23:00")
+
+    assert modulo.servicio_alerta().inicio_noche == time(23, 0)
+
+
+def test_sin_variables_el_servicio_de_protocolos_usa_las_21_00(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.delenv("INICIO_NOCHE", raising=False)
+    monkeypatch.delenv("FRANJA_HORA_FIN", raising=False)
+
+    assert modulo.servicio_alerta().inicio_noche == time(21, 0)
+
+
+def test_con_inicio_noche_invalido_el_servicio_usa_las_21_00(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.setenv("INICIO_NOCHE", "madrugada")
+
+    assert modulo.servicio_alerta().inicio_noche == time(21, 0)

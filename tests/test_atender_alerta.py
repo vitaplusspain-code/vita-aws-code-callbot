@@ -1,7 +1,8 @@
 """`ServicioAlerta`: alerta con protocolo llama a la persona; lo demás, al familiar."""
 
 import logging
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, time
 from typing import Any
 
 import pytest
@@ -463,3 +464,18 @@ def test_de_noche_si_falla_registrar_la_inactividad_no_despierta_a_nadie() -> No
 
     assert m.atender().resultado is Resultado.INACTIVIDAD_NOCTURNA
     assert m.canal_familiar.llamadas == []
+
+
+def test_con_inicio_de_noche_movido_la_inactividad_a_las_22_todavia_llama() -> None:
+    alerta = _alerta(rule_id="inactivity", severity="high")
+    m = Montaje(_repositorio(alerta), ahora=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
+    m.servicio = replace(m.servicio, inicio_noche=time(23, 0))
+
+    assert m.atender().resultado is Resultado.PROTOCOLO_LLAMADA
+
+
+def test_con_inicio_de_noche_por_defecto_la_inactividad_a_las_22_se_registra() -> None:
+    alerta = _alerta(rule_id="inactivity", severity="high")
+    m = Montaje(_repositorio(alerta), ahora=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
+
+    assert m.atender().resultado is Resultado.INACTIVIDAD_NOCTURNA

@@ -63,3 +63,33 @@ def test_inactividad_solo_llama_de_dia() -> None:
     assert llamar_a_la_persona("P3", _madrid(3)) is False
     assert llamar_a_la_persona("P3", _madrid(21)) is False
     assert llamar_a_la_persona("P3", _madrid(9)) is True
+
+
+# --- inicio de la noche configurable (hotfix 1.0.1) ----------------------------
+
+
+def test_el_inicio_de_la_noche_se_puede_mover() -> None:
+    inicio = time(23, 0)
+
+    assert es_noche(_madrid(22, 30), inicio) is False
+    assert es_noche(_madrid(23, 0), inicio) is True
+    assert es_noche(_madrid(8, 59), inicio) is True
+    assert es_noche(_madrid(9, 0), inicio) is False
+
+
+def test_p3_con_inicio_de_noche_movido_llama_hasta_esa_hora() -> None:
+    inicio = time(23, 0)
+
+    assert llamar_a_la_persona("P3", _madrid(22, 59), inicio) is True
+    assert llamar_a_la_persona("P3", _madrid(23, 0), inicio) is False
+
+
+def test_sin_inicio_de_noche_se_usa_el_de_siempre() -> None:
+    assert llamar_a_la_persona("P3", _madrid(21, 0)) is False
+    assert llamar_a_la_persona("P3", _madrid(20, 59)) is True
+    assert es_noche(_madrid(21, 0)) is True
+
+
+def test_el_inicio_de_noche_no_afecta_a_p2_ni_p4() -> None:
+    for protocolo in ("P2", "P4"):
+        assert llamar_a_la_persona(protocolo, _madrid(23, 30), time(23, 0)) is True

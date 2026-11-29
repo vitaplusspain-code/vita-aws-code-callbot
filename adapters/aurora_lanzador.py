@@ -41,6 +41,8 @@ __all__ = [
     "SQL_EN_FRANJA",
     "SQL_RESERVAR_CHECKIN",
     "AuroraLanzador",
+    "sql_en_franja",
+    "sql_reservar_checkin",
 ]
 
 _UNA_FILA = 1
@@ -69,11 +71,20 @@ _SIN_CHECKIN_HOY = (
     f"CAST(now() AT TIME ZONE '{ZONA_HORARIA}' AS date))"
 )
 _PERFIL_LLAMABLE = f"cp.active AND {_CONSENTIMIENTO_VIGENTE} AND {_SIN_CHECKIN_HOY}"
-# Franja permitida del `call_time` del perfil (límites incluidos).
-SQL_EN_FRANJA = (
-    f"(cp.call_time >= TIME '{HORA_MINIMA_LLAMADA:%H:%M}' "
-    f"AND cp.call_time <= TIME '{HORA_MAXIMA_CALL_TIME:%H:%M}')"
-)
+
+
+def sql_en_franja(hora_maxima: time) -> str:
+    """Franja permitida del `call_time` del perfil (límites incluidos).
+
+    `hora_maxima` es un `time` ya validado: solo aporta dígitos al SQL.
+    """
+    return (
+        f"(cp.call_time >= TIME '{HORA_MINIMA_LLAMADA:%H:%M}' "
+        f"AND cp.call_time <= TIME '{hora_maxima:%H:%M}')"
+    )
+
+
+SQL_EN_FRANJA = sql_en_franja(HORA_MAXIMA_CALL_TIME)
 # Tope de check-ins reservados hoy (cualquier estado): freno al coste.
 SQL_BAJO_TOPE = (
     "((SELECT count(*) "
@@ -95,15 +106,26 @@ SQL_CANDIDATOS = (
 # consentimiento y «sin check-in hoy» y crea la fila. 0 filas = ya no procede.
 # Dos reservas simultáneas las frena el índice único (`INDICE_CHECKIN_DIA`).
 # El teléfono de la lectura debe seguir siendo el del perfil.
-SQL_RESERVAR_CHECKIN = (
+_SQL_RESERVAR_CHECKIN_ANTES_DE_FRANJA = (
     f"INSERT INTO {ESQUEMA_CALLBOT}.callbot_call (id, purpose, person_id, phone_e164, "
     "phone_kind, script_version) "
     "SELECT CAST(:call_id AS uuid), 'checkin', cp.person_id, cp.mobile_e164, "
     "'mobile', :script_version "
     f"FROM {ESQUEMA_CALLBOT}.callbot_profile cp "
     "WHERE cp.person_id = :person_id AND cp.mobile_e164 = :phone "
-    f"AND {SQL_EN_FRANJA} AND {SQL_BAJO_TOPE} AND {_PERFIL_LLAMABLE}"
 )
+
+
+def sql_reservar_checkin(hora_maxima: time) -> str:
+    """Sentencia de reserva con la franja que acaba en `hora_maxima`."""
+    return (
+        _SQL_RESERVAR_CHECKIN_ANTES_DE_FRANJA
+        + f"AND {sql_en_franja(hora_maxima)} AND {SQL_BAJO_TOPE} AND "
+        + _PERFIL_LLAMABLE
+    )
+
+
+SQL_RESERVAR_CHECKIN = sql_reservar_checkin(HORA_MAXIMA_CALL_TIME)
 
 
 class _FilaCandidato(BaseModel):
@@ -155,7 +177,9 @@ class AuroraLanzador(ClienteDataApi):
             param_texto("script_version", reserva.version_guion),
         ]
         try:
-            escritas = self._escribir(SQL_RESERVAR_CHECKIN, parametros)
+            escritas = self._escribir(
+                sql_reservar_checkin(reserva.hora_maxima), parametros
+            )
         except ErrorUnicidad as error:
             if error.restriccion == INDICE_CHECKIN_DIA:
                 return False  # otra invocación reservó a la vez

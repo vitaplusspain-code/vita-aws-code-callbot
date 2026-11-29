@@ -2,7 +2,7 @@ import io
 import json
 import logging
 from collections.abc import Iterator, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -75,7 +75,8 @@ class AuroraFalsa:
         }
         if sql == SQL_CANDIDATOS:
             return {"formattedRecords": json.dumps(self._visibles())}
-        if sql == SQL_RESERVAR_CHECKIN:
+        # Con otra franja la sentencia cambia: se reconoce por el INSERT.
+        if sql.startswith(SQL_RESERVAR_CHECKIN.partition("SELECT")[0]):
             if valores["person_id"] in self.reservadas:
                 return {"numberOfRecordsUpdated": 0}
             self.reservadas[valores["person_id"]] = valores["call_id"]
@@ -449,3 +450,47 @@ def test_los_logs_de_core_y_adapters_salen_por_el_logger_del_handler(
     registro = logging.getLogger(paquete)
 
     assert modulo.logger.registered_handler in registro.handlers
+
+
+# --- franja configurable (hotfix 1.0.1) ----------------------------------------
+
+
+def test_sin_variable_el_servicio_usa_las_20_45(
+    mundo: tuple[AuroraFalsa, ConnectFalso],
+) -> None:
+    assert modulo._servicio().hora_maxima == time(20, 45)
+
+
+def test_franja_hora_fin_llega_al_servicio(
+    mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FRANJA_HORA_FIN", "22:30")
+
+    assert modulo._servicio().hora_maxima == time(22, 30)
+
+
+def test_con_franja_ampliada_se_llama_a_las_22_15_y_se_reserva_con_esa_franja(
+    mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aurora, connect = mundo
+    aurora.filas = [{**_fila(1, TELEFONO), "hora": "22:15"}]
+    monkeypatch.setenv("FRANJA_HORA_FIN", "22:30")
+    # 21:20 UTC = 22:20 en Madrid (invierno), dentro de la ventana de las 22:15.
+    monkeypatch.setattr(
+        modulo, "_ahora", lambda: datetime(2026, 11, 16, 21, 20, tzinfo=UTC)
+    )
+
+    respuesta = _lanzar()
+
+    assert respuesta["llamadas"] == 1
+    assert len(connect.llamadas) == 1
+    assert SQL_RESERVAR_CHECKIN not in aurora.sentencias  # franja distinta
+    assert any("cp.call_time <= TIME '22:30'" in s for s in aurora.sentencias)
+
+
+def test_con_franja_invalida_el_servicio_usa_las_20_45(
+    mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FRANJA_HORA_FIN", "tarde")
+
+    assert modulo._servicio().hora_maxima == time(20, 45)

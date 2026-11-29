@@ -1,9 +1,10 @@
 import errno
 import io
 import json
+import logging
 import urllib.error
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -99,12 +100,14 @@ def _demo(
     hora: str = "12:34",
     http: HttpFalso | None = None,
     esperas: list[float] | None = None,
+    franja: str | None = None,
 ) -> tuple[Demo, Stubber, Stubber, HttpFalso]:
     rds, lambda_, stub_rds, stub_lambda = _clientes()
+    entorno = ENTORNO if franja is None else {**ENTORNO, "FRANJA_HORA_FIN": franja}
     http = http or HttpFalso()
     guardadas = esperas if esperas is not None else []
     demo = Demo(
-        _config(),
+        cargar_config(entorno),
         rds,
         lambda_,
         abrir_url=http,
@@ -164,9 +167,10 @@ def test_cargar_config_rechaza_url_que_no_es_https() -> None:
         cargar_config({**ENTORNO, "CALLBOT_API_URL": "http://api.example.test"})
 
 
-def test_la_franja_coincide_con_la_del_lanzador() -> None:
+def test_los_valores_por_defecto_de_la_franja_coinciden_con_los_del_lanzador() -> None:
     assert acciones.HORA_MINIMA == lanzador.HORA_MINIMA_LLAMADA
     assert acciones.HORA_MAXIMA == lanzador.HORA_MAXIMA_CALL_TIME
+    assert cargar_config(ENTORNO).hora_maxima == lanzador.HORA_MAXIMA_CALL_TIME
     assert not (
         lanzador.HORA_MINIMA_LLAMADA
         <= datetime.strptime(acciones.HORA_REPOSO, "%H:%M").time()
@@ -1005,3 +1009,72 @@ def test_compania_no_se_bloquea_por_una_llamada_vieja_sin_cerrar() -> None:
 
     with rds, lambda_:
         assert demo.llamar_compania(FRANCISCO).lanzada
+
+
+# -- Franja configurable (hotfix 1.0.1) --------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("valor", "esperado"),
+    [
+        (None, time(20, 45)),
+        ("", time(20, 45)),
+        ("22:30", time(22, 30)),
+        (" 18:00 ", time(18, 0)),
+        ("23:30", time(23, 30)),
+        ("17:59", time(20, 45)),
+        ("23:31", time(20, 45)),
+        ("9:30", time(20, 45)),
+        ("tarde", time(20, 45)),
+        ("22:30:00", time(20, 45)),
+    ],
+)
+def test_cargar_config_lee_franja_hora_fin_con_respaldo(
+    valor: str | None, esperado: time
+) -> None:
+    entorno = dict(ENTORNO)
+    if valor is not None:
+        entorno["FRANJA_HORA_FIN"] = valor
+
+    assert cargar_config(entorno).hora_maxima == esperado
+
+
+def test_franja_hora_fin_invalida_se_avisa_sin_el_valor(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        cargar_config({**ENTORNO, "FRANJA_HORA_FIN": "secreto-raro"})
+
+    assert "franja_hora_fin_invalida" in caplog.text
+    assert "secreto-raro" not in caplog.text
+
+
+def test_compania_con_franja_ampliada_acepta_las_22_30() -> None:
+    demo, rds, lambda_, _ = _demo(hora="22:30", franja="22:30")
+    _encolar_preparacion(rds)
+    _lambda_responde(lambda_, {"estado": "ok", "llamadas": 1})
+
+    with rds, lambda_:
+        resultado = demo.llamar_compania(FRANCISCO)
+
+    assert resultado.lanzada
+
+
+def test_compania_con_franja_ampliada_rechaza_pasadas_las_22_30() -> None:
+    demo, rds, lambda_, _ = _demo(hora="22:31", franja="22:30")
+
+    with rds, lambda_:
+        resultado = demo.llamar_compania(FRANCISCO)
+
+    assert resultado.fuera_de_franja
+    assert "22:30" in resultado.mensaje
+    assert "20:45" not in resultado.mensaje
+
+
+def test_compania_con_la_franja_por_defecto_el_mensaje_dice_20_45() -> None:
+    demo, rds, lambda_, _ = _demo(hora="20:46")
+
+    with rds, lambda_:
+        resultado = demo.llamar_compania(FRANCISCO)
+
+    assert "09:00 a 20:45" in resultado.mensaje

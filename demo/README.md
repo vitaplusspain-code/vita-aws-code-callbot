@@ -25,7 +25,7 @@ El lanzador es **global**: llama a cualquier persona de la base de dev que tenga
 - las otras dos personas de la demo pasan a `call_time = 03:00`, fuera de la franja, así que no se las llama;
 - `datos-demo.sql` ya arranca a las tres en las 03:00.
 
-Fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra; una llamada sin cerrar desde hace más de 10 minutos (el flujo de Connect falló antes de llegar a la Lambda) sale como «Sin resultado registrado» y no bloquea.
+Fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. El fin de la franja se puede mover con la variable opcional `FRANJA_HORA_FIN` (`HH:MM`, entre 18:00 y 23:30; si no vale, 20:45) en `.env.local`; debe coincidir con el parámetro `FranjaHoraFin` del despliegue. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra; una llamada sin cerrar desde hace más de 10 minutos (el flujo de Connect falló antes de llegar a la Lambda) sale como «Sin resultado registrado» y no bloquea.
 
 En el hito 1 el flujo de aviso no guarda el resultado de la llamada: la pantalla sondea ~60 s y acaba en «Llamada realizada» (sin duración), sin saber si el familiar contestó o reconoció el aviso. El botón «Llamar» se bloquea 60 s tras cada pulsación (todas las opciones).
 

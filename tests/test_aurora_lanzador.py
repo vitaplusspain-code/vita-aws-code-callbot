@@ -281,3 +281,36 @@ def test_el_error_no_refleja_el_mensaje_de_la_base() -> None:
         _reservar_con_error("BadRequestException", mensaje)
 
     assert TELEFONO not in str(info.value) + repr(info.value)
+
+
+# --- franja configurable (hotfix 1.0.1) ---------------------------------------
+
+
+def test_la_sentencia_por_defecto_es_la_de_la_hora_maxima_de_siempre() -> None:
+    assert modulo.sql_reservar_checkin(time(20, 45)) == modulo.SQL_RESERVAR_CHECKIN
+    assert modulo.sql_en_franja(time(20, 45)) == modulo.SQL_EN_FRANJA
+
+
+def test_la_sentencia_lleva_la_hora_maxima_pedida() -> None:
+    sql = modulo.sql_reservar_checkin(time(22, 30))
+
+    assert "cp.call_time <= TIME '22:30'" in sql
+    assert "20:45" not in sql
+    assert "cp.call_time >= TIME '09:00'" in sql
+    assert modulo.SQL_BAJO_TOPE in sql
+    assert sql.startswith("INSERT INTO callbot.callbot_call")
+
+
+def test_reservar_usa_la_hora_maxima_de_la_reserva() -> None:
+    cliente = _cliente()
+    reserva = ReservaCheckin(
+        RESERVA.call_id, RESERVA.candidato, RESERVA.version_guion, time(22, 30)
+    )
+    with Stubber(cliente) as stubber:
+        _escritura(
+            stubber, modulo.sql_reservar_checkin(time(22, 30)), PARAMS_RESERVA, 1
+        )
+
+        assert _adaptador(cliente).reservar_llamada(reserva) is True
+
+        stubber.assert_no_pending_responses()

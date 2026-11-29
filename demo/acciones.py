@@ -13,6 +13,7 @@ invoca el lanzador.
 
 import errno
 import json
+import logging
 import re
 import time
 import urllib.error
@@ -69,7 +70,13 @@ ZONA_MADRID = ZoneInfo("Europe/Madrid")
 # Misma franja que `core.lanzador` (un test lo comprueba): fuera de ella el
 # lanzador no llama a nadie.
 HORA_MINIMA = hora_del_dia(9, 0)
+# Valor por defecto del fin de la franja; `FRANJA_HORA_FIN` lo mueve (como en
+# el lanzador, que lee la misma variable). Esta carpeta no importa `core/`, así
+# que las reglas del valor se repiten aquí.
 HORA_MAXIMA = hora_del_dia(20, 45)
+_FRANJA_FIN_RANGO = (hora_del_dia(18, 0), hora_del_dia(23, 30))
+_PATRON_HORA = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]", re.ASCII)
+logger = logging.getLogger(__name__)
 # Hora de llamada de las personas de la demo que no se han elegido: fuera de la
 # franja, así que el lanzador no las llama.
 HORA_REPOSO = "03:00"
@@ -206,6 +213,20 @@ class Config:
     lanzador: str
     region: str
     profile: str
+    hora_maxima: hora_del_dia = HORA_MAXIMA
+
+
+def _franja_hora_fin(entorno: Mapping[str, str]) -> hora_del_dia:
+    """Lee `FRANJA_HORA_FIN` (`HH:MM`, 18:00 a 23:30); si no vale, 20:45."""
+    texto = entorno.get("FRANJA_HORA_FIN", "").strip()
+    if not texto:
+        return HORA_MAXIMA
+    if _PATRON_HORA.fullmatch(texto):
+        hora = hora_del_dia(int(texto[:2]), int(texto[3:]))
+        if _FRANJA_FIN_RANGO[0] <= hora <= _FRANJA_FIN_RANGO[1]:
+            return hora
+    logger.warning("franja_hora_fin_invalida")
+    return HORA_MAXIMA
 
 
 def cargar_config(entorno: Mapping[str, str]) -> Config:
@@ -227,6 +248,7 @@ def cargar_config(entorno: Mapping[str, str]) -> Config:
         lanzador=valores["LANZADOR_FUNCION"],
         region=valores["AWS_REGION"],
         profile=valores["AWS_PROFILE"],
+        hora_maxima=_franja_hora_fin(entorno),
     )
 
 
@@ -499,10 +521,12 @@ class Demo:
         """Prepara la hora y el check-in de hoy e invoca el lanzador."""
         ahora = self._ahora().astimezone(ZONA_MADRID)
         minuto = ahora.time().replace(second=0, microsecond=0)
-        if not HORA_MINIMA <= minuto <= HORA_MAXIMA:
+        maxima = self._config.hora_maxima
+        if not HORA_MINIMA <= minuto <= maxima:
             return ResultadoCompania(
                 False,
-                "Fuera de franja: solo se llama de 09:00 a 20:45 (hora de Madrid). "
+                f"Fuera de franja: solo se llama de 09:00 a {maxima:%H:%M} "
+                "(hora de Madrid). "
                 "Prueba dentro de ese horario.",
                 fuera_de_franja=True,
             )

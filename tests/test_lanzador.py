@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, time
 from itertools import count
 
@@ -508,3 +509,62 @@ def test_sin_despertador_el_lanzamiento_es_el_de_siempre() -> None:
     resumen = _servicio(repo, CanalCheckinFalso()).lanzar(LUNES_18_00)
 
     assert resumen.llamadas == 1
+
+
+# --- hora máxima configurable (hotfix 1.0.1) ----------------------------------
+
+
+def test_la_hora_maxima_por_defecto_es_la_de_siempre() -> None:
+    tarde = _candidato(hora=time(21, 0))
+
+    assert not toca_llamar(tarde, datetime(2026, 11, 16, 20, 0, tzinfo=UTC))
+    assert not toca_llamar(_candidato(hora=time(20, 46)), _a_las(20, 46))
+
+
+def _a_las(hora: int, minuto: int) -> datetime:
+    # 2026-11-16 es lunes; Madrid va en UTC+1.
+    return datetime(2026, 11, 16, hora - 1, minuto, tzinfo=UTC)
+
+
+def test_con_hora_maxima_ampliada_toca_a_quien_antes_quedaba_fuera() -> None:
+    candidato = _candidato(hora=time(22, 15))
+
+    assert not toca_llamar(candidato, _a_las(22, 15))
+    assert toca_llamar(candidato, _a_las(22, 15), hora_maxima=time(22, 30))
+
+
+def test_la_hora_maxima_ampliada_incluye_el_limite_y_excluye_lo_posterior() -> None:
+    limite = time(22, 30)
+
+    assert toca_llamar(_candidato(hora=limite), _a_las(22, 30), hora_maxima=limite)
+    assert not toca_llamar(
+        _candidato(hora=time(22, 31)), _a_las(22, 31), hora_maxima=limite
+    )
+
+
+def test_el_servicio_usa_su_hora_maxima() -> None:
+    repo = RepositorioDiarioFalso([_candidato(hora=time(22, 15))])
+    canal = CanalCheckinFalso()
+    servicio = replace(_servicio(repo, canal), hora_maxima=time(22, 30))
+
+    resumen = servicio.lanzar(_a_las(22, 15))
+
+    assert resumen.llamadas == 1
+
+
+def test_el_servicio_por_defecto_no_llama_pasada_la_hora_maxima() -> None:
+    repo = RepositorioDiarioFalso([_candidato(hora=time(22, 15))])
+    canal = CanalCheckinFalso()
+
+    resumen = _servicio(repo, canal).lanzar(_a_las(22, 15))
+
+    assert resumen.llamadas == 0
+
+
+def test_la_reserva_lleva_la_hora_maxima_del_servicio() -> None:
+    repo = RepositorioDiarioFalso([_candidato(hora=time(22, 15))])
+    servicio = replace(_servicio(repo, CanalCheckinFalso()), hora_maxima=time(22, 30))
+
+    servicio.lanzar(_a_las(22, 15))
+
+    assert repo.reservas[0].hora_maxima == time(22, 30)

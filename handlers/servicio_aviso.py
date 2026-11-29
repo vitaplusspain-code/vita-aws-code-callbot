@@ -13,6 +13,7 @@ from core.errores import DatosInvalidos, ErrorConfiguracion
 from core.puertos import RepositorioAlertas
 from handlers.config import (
     VAR_FLUJO_CONVERSACION,
+    inicio_noche,
     lista_blanca_desde_entorno,
     protocolos_activos,
     reglas_desde_entorno,
@@ -60,6 +61,7 @@ def servicio_alerta() -> ServicioAlerta:
         aviso=aviso,
         reglas=aviso.reglas,
         protocolos_activos=protocolos_activos(os.environ),
+        inicio_noche=inicio_noche(os.environ),
     )
 
 

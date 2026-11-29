@@ -23,7 +23,11 @@ from adapters.connect import ConnectAdapter
 from adapters.despertador import DespertadorLambda
 from core.errores import ErrorCallbot
 from core.lanzador import ServicioCheckin
-from handlers.config import lista_blanca_desde_entorno, llamadas_activas
+from handlers.config import (
+    franja_hora_fin,
+    lista_blanca_desde_entorno,
+    llamadas_activas,
+)
 
 __all__ = ["MARGEN_MS", "handler", "limpiar_cache"]
 
@@ -48,6 +52,7 @@ def _servicio() -> ServicioCheckin:
         canal=ConnectAdapter.desde_entorno(os.environ, lista_blanca),
         lista_blanca=lista_blanca,
         despertador=DespertadorLambda.desde_entorno(os.environ),
+        hora_maxima=franja_hora_fin(os.environ),
     )
 
 

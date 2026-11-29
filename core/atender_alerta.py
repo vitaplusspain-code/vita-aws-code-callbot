@@ -15,7 +15,7 @@ SNS produce una sola llamada a la persona y no avisa dos veces al familiar.
 import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 
 from core.alerta import Alerta, ReglasAviso, es_reciente
 from core.avisar import (
@@ -27,7 +27,7 @@ from core.avisar import (
     _validar_alert_id,
 )
 from core.errores import ErrorBaseDatos, ErrorCanal
-from core.horario_alertas import llamar_a_la_persona
+from core.horario_alertas import HORA_INICIO_NOCHE, llamar_a_la_persona
 from core.lanzador import PERMISO_LLAMADAS, CanalCheckin
 from core.lista_blanca import ListaBlanca
 from core.protocolos.catalogo import protocolo_para_alerta
@@ -76,6 +76,7 @@ class ServicioAlerta:
     protocolos_activos: Collection[str]
     ahora: Callable[[], datetime] = _ahora
     nuevo_id: Callable[[], str] = _uuid_nuevo
+    inicio_noche: time = HORA_INICIO_NOCHE
 
     def atender(self, alert_id: str) -> Desenlace:
         """Llama a la persona si la alerta tiene protocolo; si no, al familiar.
@@ -96,7 +97,7 @@ class ServicioAlerta:
             return self.aviso.avisar_alerta_leida(alerta)
         if not es_reciente(alerta, self.reglas):
             return Desenlace(Resultado.ANTIGUA)
-        if not llamar_a_la_persona(protocolo.codigo, self.ahora()):
+        if not llamar_a_la_persona(protocolo.codigo, self.ahora(), self.inicio_noche):
             return self._registrar_de_noche(alerta, protocolo)
         return self._llamar_a_la_persona(alerta, protocolo)
 
