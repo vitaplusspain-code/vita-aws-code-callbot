@@ -75,6 +75,7 @@ __all__ = [
     "CADUCIDAD_RECLAMACION_S",
     "CODIGO_FALLO_INTERNO",
     "INTENTOS_MAXIMOS",
+    "VENTANA_CHECKIN_S",
     "MOTIVOS_CHECKIN",
     "PERMISO_AVISOS",
     "EscaladorDesactivado",
@@ -101,6 +102,10 @@ INTENTOS_MAXIMOS = 3
 # Segundos tras los que una reclamación sin aviso salido se da por huérfana.
 # Supera el timeout de 25 s de la Lambda de E1, que es quien reclama primero.
 CADUCIDAD_RECLAMACION_S = 60
+# Ventana de un check-in escalable: E1 solo con la llamada en curso y reciente;
+# E2 solo si terminó hace menos de esto (la transcripción llega tarde). La
+# aplica el SQL de la reclamación, no el llamador.
+VENTANA_CHECKIN_S = 6 * 3600
 
 
 class ResultadoEscalado(StrEnum):
@@ -209,11 +214,18 @@ class RepositorioEscalado(Protocol):
     """
 
     def reclamar(
-        self, call_id: str, nivel: str, *, checkin: bool = False
+        self,
+        call_id: str,
+        nivel: str,
+        *,
+        checkin: bool = False,
+        desde_fin_llamada: bool = False,
     ) -> Reclamacion | None:
         """Reclama el escalado de forma atómica; `None` si ya estaba reclamado.
 
-        Con `checkin` la llamada es un check-in (propósito `checkin`).
+        Con `checkin` la llamada es un check-in (propósito `checkin`) y solo se
+        reclama dentro de su ventana: en curso (E1) o terminada hace poco (E2,
+        `desde_fin_llamada`).
         """
         ...
 
@@ -279,6 +291,18 @@ class RepositorioEscalado(Protocol):
         ...
 
 
+def _motivo(valor: object) -> MotivoCheckin | None:
+    """El motivo si es exactamente uno de la lista cerrada; si no, `None`."""
+    if isinstance(valor, MotivoCheckin):
+        return valor
+    if not isinstance(valor, str):
+        return None
+    try:
+        return MotivoCheckin(valor)
+    except ValueError:
+        return None
+
+
 def _uuid_nuevo() -> str:
     return str(uuid4())
 
@@ -335,7 +359,7 @@ class ServicioEscalado:
     def escalar_checkin(
         self,
         call_id: str,
-        motivo: str | MotivoCheckin | None,
+        motivo: object,
         *,
         desde_fin_llamada: bool = False,
     ) -> ResultadoEscalado:
@@ -346,9 +370,8 @@ class ServicioEscalado:
         base, nunca del modelo. Un motivo fuera de `MotivoCheckin` no escala
         (`motivo_no_valido`). Relanza los fallos como `escalar`.
         """
-        try:
-            valido = MotivoCheckin(motivo)  # type: ignore[arg-type]
-        except ValueError:
+        valido = _motivo(motivo)
+        if valido is None:
             logger.warning("escalado_motivo_no_valido")
             return ResultadoEscalado.MOTIVO_NO_VALIDO
         escalada = Escalada(
@@ -408,26 +431,26 @@ class ServicioEscalado:
 
     def _procesar(self, escalada: Escalada, *, checkin: bool) -> ResultadoEscalado:
         """Camino común de protocolo y de check-in de Nova."""
-        modo = {"checkin": True} if checkin else {}
         reclamacion = self.repositorio.reclamar(
-            escalada.call_id, escalada.nivel.value, **modo
+            escalada.call_id,
+            escalada.nivel.value,
+            checkin=checkin,
+            desde_fin_llamada=escalada.desde_fin_llamada,
         )
         if reclamacion is None and escalada.desde_fin_llamada:
-            reclamacion = self._tras_rechazo(escalada, modo)
+            reclamacion = self._tras_rechazo(escalada, checkin=checkin)
         if reclamacion is None:
             return ResultadoEscalado.YA_ESCALADA
         try:
             preparado = self._preparar(escalada, reclamacion, checkin=checkin)
         except Exception:
-            self._liberar(escalada.call_id, modo)
+            self._liberar(escalada.call_id, checkin=checkin)
             raise
         if isinstance(preparado, ResultadoEscalado):
             return preparado
-        return self._llamar(escalada.call_id, preparado, modo)
+        return self._llamar(escalada.call_id, preparado, checkin=checkin)
 
-    def _tras_rechazo(
-        self, escalada: Escalada, modo: Mapping[str, bool]
-    ) -> Reclamacion | None:
+    def _tras_rechazo(self, escalada: Escalada, *, checkin: bool) -> Reclamacion | None:
         """E2 con la reclamación rechazada: `None` si no hay nada que hacer.
 
         Lanza `EscaladoEnCurso` si E1 puede seguir en marcha (reintento de
@@ -436,13 +459,13 @@ class ServicioEscalado:
         call_id = escalada.call_id
         if self.repositorio.aviso_salido(call_id):
             return None
-        edad = self.repositorio.segundos_reclamada(call_id, **modo)
+        edad = self.repositorio.segundos_reclamada(call_id, checkin=checkin)
         if edad is None:
             return None
         if edad < CADUCIDAD_RECLAMACION_S:
             raise EscaladoEnCurso("El escalado sigue en curso.")
         return self.repositorio.retomar(
-            call_id, escalada.nivel.value, CADUCIDAD_RECLAMACION_S, **modo
+            call_id, escalada.nivel.value, CADUCIDAD_RECLAMACION_S, checkin=checkin
         )
 
     def _preparar(
@@ -468,7 +491,9 @@ class ServicioEscalado:
             return ResultadoEscalado.SIN_CONTACTO
         if not self.lista_blanca.permite(destinatario.telefono):
             return ResultadoEscalado.FUERA_LISTA_BLANCA
-        return self._reservar(escalada, reclamacion, persona, destinatario)
+        return self._reservar(
+            escalada, reclamacion, persona, destinatario, checkin=checkin
+        )
 
     def _reservar(
         self,
@@ -476,9 +501,12 @@ class ServicioEscalado:
         reclamacion: Reclamacion,
         persona: str,
         destinatario: Destinatario,
+        *,
+        checkin: bool,
     ) -> ResultadoEscalado | _Aviso:
         """Reserva el siguiente intento si todos los anteriores fallaron."""
-        if reclamacion.alert_id is None:
+        assert (reclamacion.alert_id is None) == checkin, "alerta incoherente"
+        if checkin:
             previos = self.repositorio.intentos_aviso_checkin(
                 escalada.call_id, destinatario.contacto_id
             )
@@ -525,7 +553,7 @@ class ServicioEscalado:
         )
 
     def _llamar(
-        self, call_id: str, aviso: _Aviso, modo: Mapping[str, bool]
+        self, call_id: str, aviso: _Aviso, *, checkin: bool
     ) -> ResultadoEscalado:
         """Llama al familiar; si falla, marca la fila, suelta la reclamación."""
         reserva = aviso.reserva
@@ -536,7 +564,7 @@ class ServicioEscalado:
         except Exception as error:
             codigo = error.codigo if isinstance(error, ErrorCanal) else None
             self._marcar_fallo(reserva.call_id, codigo or CODIGO_FALLO_INTERNO)
-            self._liberar(call_id, modo)
+            self._liberar(call_id, checkin=checkin)
             raise
         try:
             self.repositorio.registrar_contacto(reserva.call_id, contact_id)
@@ -551,9 +579,9 @@ class ServicioEscalado:
         except ErrorBaseDatos:
             logger.error("escalado_fallo_sin_marcar")
 
-    def _liberar(self, call_id: str, modo: Mapping[str, bool]) -> None:
+    def _liberar(self, call_id: str, *, checkin: bool) -> None:
         """Suelta la reclamación; si no puede, lo registra y no tapa el error."""
         try:
-            self.repositorio.liberar(call_id, **modo)
+            self.repositorio.liberar(call_id, checkin=checkin)
         except ErrorBaseDatos:
             logger.error("escalado_liberacion_fallida")

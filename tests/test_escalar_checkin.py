@@ -244,3 +244,30 @@ def test_registra_el_resultado_sin_datos_personales(
     assert registros[0].resultado == "llamada"  # type: ignore[attr-defined]
     assert registros[0].proposito == "checkin"  # type: ignore[attr-defined]
     assert CALL_ID not in caplog.text and PERSONA not in caplog.text
+
+
+@pytest.mark.parametrize("desde_fin", [False, True])
+def test_el_modo_e1_o_e2_llega_a_la_reclamacion(desde_fin: bool) -> None:
+    repo = _repo()
+
+    _servicio(repo).escalar_checkin(
+        CALL_ID, MotivoCheckin.AYUDA, desde_fin_llamada=desde_fin
+    )
+
+    assert repo.reclamar_desde_fin == [desde_fin]
+
+
+@pytest.mark.parametrize("motivo", ["riesgo", MotivoCheckin.AYUDA])
+def test_acepta_un_motivo_valido_como_texto_o_enum(motivo: object) -> None:
+    resultado = _servicio(_repo()).escalar_checkin(CALL_ID, motivo)
+
+    assert resultado is ResultadoEscalado.LLAMADA
+
+
+def test_un_checkin_con_alerta_es_incoherente_y_suelta_la_reclamacion() -> None:
+    repo = RepositorioEscaladoFalso()  # reclamación de protocolo, con alerta
+
+    with pytest.raises(AssertionError):
+        _servicio(repo).escalar_checkin(CALL_ID, MotivoCheckin.AYUDA)
+
+    assert repo.liberadas == [CALL_ID]

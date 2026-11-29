@@ -44,6 +44,7 @@ class RepositorioEscaladoFalso:
     # Métodos llamados con `checkin=True`.
     de_checkin: list[str] = field(default_factory=list)
     padres_intentos: list[str] = field(default_factory=list)
+    reclamar_desde_fin: list[bool] = field(default_factory=list)
 
     def _fallar(self, metodo: str) -> None:
         self.orden.append(metodo)
@@ -55,9 +56,15 @@ class RepositorioEscaladoFalso:
             self.de_checkin.append(metodo)
 
     def reclamar(
-        self, call_id: str, nivel: str, *, checkin: bool = False
+        self,
+        call_id: str,
+        nivel: str,
+        *,
+        checkin: bool = False,
+        desde_fin_llamada: bool = False,
     ) -> Reclamacion | None:
         self._fallar("reclamar")
+        self.reclamar_desde_fin.append(desde_fin_llamada)
         self._marca("reclamar", checkin)
         if self.reclamacion is None or self.reclamadas:
             return None

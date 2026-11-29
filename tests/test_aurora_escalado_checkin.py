@@ -11,7 +11,12 @@ import adapters.aurora_escalado as modulo
 from adapters.aurora import param_texto, param_uuid
 from adapters.aurora_escalado import AuroraEscalado
 from core.errores import DatosInvalidos, ErrorBaseDatos
-from core.escalar import IntentosAviso, Reclamacion, ReservaEscalado
+from core.escalar import (
+    VENTANA_CHECKIN_S,
+    IntentosAviso,
+    Reclamacion,
+    ReservaEscalado,
+)
 from tests.dobles_escalado import (
     CALL_ID,
     CONTACTO_ID,
@@ -31,8 +36,10 @@ FILA_CHECKIN = {
     "alert_severity": None,
 }
 CADUCIDAD = {"name": "caducidad", "value": {"longValue": 60}}
-PARAMS_RECLAMAR = [param_texto("nivel", "family"), param_uuid("call_id", CALL_ID)]
-PARAMS_RETOMAR = [*PARAMS_RECLAMAR, CADUCIDAD]
+VENTANA = {"name": "ventana", "value": {"longValue": VENTANA_CHECKIN_S}}
+PARAMS_BASE = [param_texto("nivel", "family"), param_uuid("call_id", CALL_ID)]
+PARAMS_RECLAMAR = [*PARAMS_BASE, VENTANA]
+PARAMS_RETOMAR = [*PARAMS_BASE, CADUCIDAD, VENTANA]
 PARAMS_ID = [param_uuid("call_id", CALL_ID)]
 RESERVA = ReservaEscalado(
     call_id=NUEVO_ID,
@@ -231,3 +238,35 @@ def test_el_sql_de_checkin_esta_parametrizado_y_solo_toca_checkin() -> None:
         assert "::" not in sql
     assert "alert_id IS NULL" in modulo.SQL_INTENTOS_AVISO_CHECKIN
     assert "alert_id IS NULL DO NOTHING" in modulo.SQL_RESERVAR_AVISO_CHECKIN
+
+
+def test_e2_reclama_solo_un_checkin_terminado_hace_poco() -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(
+            stubber, modulo.SQL_RECLAMAR_CHECKIN_FIN, PARAMS_RECLAMAR, [FILA_CHECKIN]
+        )
+
+        reclamacion = _adaptador(cliente).reclamar(
+            CALL_ID, "family", checkin=True, desde_fin_llamada=True
+        )
+
+        stubber.assert_no_pending_responses()
+    assert reclamacion == Reclamacion(None, PERSON_ID, None, None)
+
+
+def test_la_ventana_la_pone_el_sql_y_no_el_llamador() -> None:
+    en_curso = modulo.SQL_RECLAMAR_CHECKIN
+    terminada = modulo.SQL_RECLAMAR_CHECKIN_FIN
+
+    # E1: llamada abierta y reciente (un check-in viejo o cerrado no se reclama).
+    assert "ended_at IS NULL" in en_curso
+    assert "requested_at > now() - make_interval(secs =>" in en_curso
+    # E2: llamada terminada y dentro de la ventana (una abierta no cumple).
+    assert "ended_at > now() - make_interval(secs =>" in terminada
+    assert "ended_at IS NULL" not in terminada
+    # La retoma (solo E2) lleva la misma ventana.
+    assert "ended_at > now() - make_interval(secs =>" in modulo.SQL_RETOMAR_CHECKIN
+    for sql in (en_curso, terminada, modulo.SQL_RETOMAR_CHECKIN):
+        assert ":ventana" in sql
+    assert VENTANA_CHECKIN_S == 6 * 3600

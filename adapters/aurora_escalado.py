@@ -35,6 +35,7 @@ from adapters.aurora import (
 from core.errores import DatosInvalidos, ErrorBaseDatos
 from core.escalar import (
     CADUCIDAD_RECLAMACION_S,
+    VENTANA_CHECKIN_S,
     IntentosAviso,
     Reclamacion,
     ReservaEscalado,
@@ -134,10 +135,21 @@ SQL_RESERVAR_AVISO = (
 # garantías que arriba (reclamación atómica, retoma, intentos por contacto).
 _RETORNO = "RETURNING alert_id, person_id, alert_rule_id, alert_severity"
 _SOLO_CHECKIN = "purpose = 'checkin'"
+# Ventana (`:ventana`, segundos, `VENTANA_CHECKIN_S`): E1 reclama una llamada aún en
+# curso y reciente; E2 una que terminó hace poco. No se fía del llamador.
+_ANTIGUEDAD = "make_interval(secs => CAST(:ventana AS double precision))"
 SQL_RECLAMAR_CHECKIN = (
     f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
     "SET escalated_at = now(), escalation = :nivel "
     f"WHERE id = :call_id AND {_SOLO_CHECKIN} AND escalated_at IS NULL "
+    f"AND ended_at IS NULL AND requested_at > now() - {_ANTIGUEDAD} "
+    f"{_RETORNO}"
+)
+SQL_RECLAMAR_CHECKIN_FIN = (
+    f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
+    "SET escalated_at = now(), escalation = :nivel "
+    f"WHERE id = :call_id AND {_SOLO_CHECKIN} AND escalated_at IS NULL "
+    f"AND ended_at > now() - {_ANTIGUEDAD} "
     f"{_RETORNO}"
 )
 SQL_RETOMAR_CHECKIN = (
@@ -146,6 +158,7 @@ SQL_RETOMAR_CHECKIN = (
     f"WHERE id = :call_id AND {_SOLO_CHECKIN} "
     "AND escalated_at < now() - "
     "make_interval(secs => CAST(:caducidad AS double precision)) "
+    f"AND ended_at > now() - {_ANTIGUEDAD} "
     f"{_RETORNO}"
 )
 SQL_EDAD_RECLAMACION_CHECKIN = (
@@ -265,7 +278,12 @@ class AuroraEscalado(AuroraAdapter):
     """Escalado en Aurora; reutiliza las lecturas del aviso directo."""
 
     def reclamar(
-        self, call_id: str, nivel: str, *, checkin: bool = False
+        self,
+        call_id: str,
+        nivel: str,
+        *,
+        checkin: bool = False,
+        desde_fin_llamada: bool = False,
     ) -> Reclamacion | None:
         """Reclama la llamada de forma atómica; `None` si ya estaba reclamada.
 
@@ -274,10 +292,14 @@ class AuroraEscalado(AuroraAdapter):
         """
         if nivel not in _NIVELES:
             raise DatosInvalidos(_MENSAJE_NIVEL)
-        sql = SQL_RECLAMAR_CHECKIN if checkin else SQL_RECLAMAR
-        filas = self._leer(
-            sql, [param_texto("nivel", nivel), param_uuid("call_id", call_id)]
-        )
+        parametros = [param_texto("nivel", nivel), param_uuid("call_id", call_id)]
+        sql = SQL_RECLAMAR
+        if checkin:
+            sql = (
+                SQL_RECLAMAR_CHECKIN_FIN if desde_fin_llamada else SQL_RECLAMAR_CHECKIN
+            )
+            parametros.append(_param_entero("ventana", VENTANA_CHECKIN_S))
+        filas = self._leer(sql, parametros)
         return _reclamacion(filas)
 
     def retomar(
@@ -296,6 +318,8 @@ class AuroraEscalado(AuroraAdapter):
             _param_entero("caducidad", caducidad_s),
         ]
         sql = SQL_RETOMAR_CHECKIN if checkin else SQL_RETOMAR
+        if checkin:
+            parametros.append(_param_entero("ventana", VENTANA_CHECKIN_S))
         return _reclamacion(self._leer(sql, parametros))
 
     def aviso_salido(self, call_id: str) -> bool:
