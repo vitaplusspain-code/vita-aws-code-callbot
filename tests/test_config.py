@@ -168,3 +168,26 @@ def test_aurora_no_configurada_sin_variables_o_vacias(entorno: dict[str, str]) -
 def test_los_nombres_de_las_variables_de_aurora_son_los_del_adaptador() -> None:
     assert config.VARIABLES_AURORA is VARIABLES_AURORA
     assert VARIABLES_AURORA == ("DB_CLUSTER_ARN", "DB_SECRET_ARN", "DB_NAME")
+
+
+def test_modo_checkin_acepta_guion_y_nova() -> None:
+    assert config.modo_checkin({"MODO_CHECKIN": "nova"}) == "nova"
+    assert config.modo_checkin({"MODO_CHECKIN": "guion"}) == "guion"
+
+
+def test_modo_checkin_ausente_es_guion_sin_avisar(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    assert config.modo_checkin({}) == "guion"
+    assert caplog.text == ""
+
+
+def test_flujo_checkin_nova_devuelve_el_id_sin_espacios() -> None:
+    assert (
+        config.flujo_checkin_nova({"CONNECT_FLUJO_CHECKIN_NOVA_ID": " ab-1 "}) == "ab-1"
+    )
+
+
+def test_flujo_checkin_nova_ausente_es_error_sin_valor() -> None:
+    with pytest.raises(ErrorConfiguracion, match="CONNECT_FLUJO_CHECKIN_NOVA_ID"):
+        config.flujo_checkin_nova({})

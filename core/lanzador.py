@@ -31,6 +31,7 @@ __all__ = [
     "TOPE_DIARIO_CHECKIN",
     "VENTANA_TOLERANCIA",
     "VERSION_GUION_LLAMADA",
+    "VERSION_NOVA_LLAMADA",
     "ZONA_HORARIA",
     "CanalCheckin",
     "Candidato",
@@ -62,6 +63,8 @@ LIMITE_POR_INVOCACION = 20
 # Permiso de la persona mayor para recibir la llamada diaria.
 PERMISO_LLAMADAS = "calls"
 VERSION_GUION_LLAMADA = VERSION_GUION_CHECKIN
+# Versión que se reserva cuando la conversación la lleva Nova Sonic.
+VERSION_NOVA_LLAMADA = "nova-v1"
 CODIGO_FALLO_INTERNO = "error_interno"
 
 
@@ -185,6 +188,7 @@ class ServicioCheckin:
     lista_blanca: ListaBlanca
     nuevo_id: Callable[[], str] = _uuid_nuevo
     despertador: Despertador | None = None
+    version_guion: str = VERSION_GUION_LLAMADA
 
     def lanzar(
         self, ahora: datetime, queda_tiempo: Callable[[], bool] = lambda: True
@@ -221,7 +225,7 @@ class ServicioCheckin:
         self, candidato: Candidato, resumen: ResumenLanzamiento
     ) -> ResumenLanzamiento:
         """Reserva la fila y llama; devuelve el resumen actualizado."""
-        reserva = ReservaCheckin(self.nuevo_id(), candidato, VERSION_GUION_LLAMADA)
+        reserva = ReservaCheckin(self.nuevo_id(), candidato, self.version_guion)
         if not self.repositorio.reservar_llamada(reserva):
             return replace(resumen, ya_reservadas=resumen.ya_reservadas + 1)
         try:

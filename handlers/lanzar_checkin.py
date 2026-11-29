@@ -12,6 +12,7 @@ un despliegue, así que releerla no aportaría nada.
 
 import functools
 import os
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -22,8 +23,18 @@ from adapters.aurora_lanzador import AuroraLanzador
 from adapters.connect import ConnectAdapter
 from adapters.despertador import DespertadorLambda
 from core.errores import ErrorCallbot
-from core.lanzador import ServicioCheckin
-from handlers.config import lista_blanca_desde_entorno, llamadas_activas
+from core.lanzador import (
+    VERSION_GUION_LLAMADA,
+    VERSION_NOVA_LLAMADA,
+    ServicioCheckin,
+)
+from handlers.config import (
+    MODO_NOVA,
+    flujo_checkin_nova,
+    lista_blanca_desde_entorno,
+    llamadas_activas,
+    modo_checkin,
+)
 
 __all__ = ["MARGEN_MS", "handler", "limpiar_cache"]
 
@@ -43,11 +54,19 @@ MARGEN_MS = 35_000
 def _servicio() -> ServicioCheckin:
     """Crea el servicio en la primera invocación (no al importar)."""
     lista_blanca = lista_blanca_desde_entorno(os.environ)
+    entorno: Mapping[str, str] = os.environ
+    version = VERSION_GUION_LLAMADA
+    if modo_checkin(os.environ) == MODO_NOVA:
+        # Modo nova: otro flujo de Connect y otra versión en la reserva.
+        flujo = flujo_checkin_nova(os.environ)
+        entorno = {**os.environ, "CONNECT_CONTACT_FLOW_ID": flujo}
+        version = VERSION_NOVA_LLAMADA
     return ServicioCheckin(
         repositorio=AuroraLanzador.desde_entorno(os.environ),
-        canal=ConnectAdapter.desde_entorno(os.environ, lista_blanca),
+        canal=ConnectAdapter.desde_entorno(entorno, lista_blanca),
         lista_blanca=lista_blanca,
         despertador=DespertadorLambda.desde_entorno(os.environ),
+        version_guion=version,
     )
 
 

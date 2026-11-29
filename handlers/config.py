@@ -15,7 +15,9 @@ __all__ = [
     "VAR_ANTIGUEDAD_MAXIMA",
     "VAR_CONNECT_INSTANCE_ARN",
     "VAR_DEMO_ACTIVA",
+    "VAR_FLUJO_CHECKIN_NOVA",
     "VAR_FLUJO_CONVERSACION",
+    "VAR_MODO_CHECKIN",
     "VAR_FIN_LLAMADA_ACTIVA",
     "VAR_LISTA_BLANCA",
     "VAR_LLAMADAS_ACTIVAS",
@@ -23,10 +25,12 @@ __all__ = [
     "VAR_REGLAS_SIEMPRE",
     "aurora_configurada",
     "demo_activa",
+    "flujo_checkin_nova",
     "flujo_conversacion_valido",
     "fin_llamada_activa",
     "lista_blanca_desde_entorno",
     "llamadas_activas",
+    "modo_checkin",
     "protocolos_activos",
     "reglas_desde_entorno",
 ]
@@ -36,6 +40,10 @@ logger = logging.getLogger(__name__)
 VAR_LLAMADAS_ACTIVAS = "LLAMADAS_ACTIVAS"
 VAR_PROTOCOLOS_ACTIVOS = "PROTOCOLOS_ACTIVOS"
 VAR_FLUJO_CONVERSACION = "CONNECT_FLUJO_CONVERSACION_ID"
+VAR_MODO_CHECKIN = "MODO_CHECKIN"
+VAR_FLUJO_CHECKIN_NOVA = "CONNECT_FLUJO_CHECKIN_NOVA_ID"
+MODO_GUION = "guion"
+MODO_NOVA = "nova"
 # Igual que `AllowedPattern` de `ProtocolosActivos` en la plantilla de Irlanda.
 _PATRON_PROTOCOLOS = re.compile(r"(|P[2-4](,P[2-4])*)")
 # Igual que `AllowedPattern` de `ConnectFlujoCheckinId` (sin vacío).
@@ -131,6 +139,33 @@ def fin_llamada_activa(entorno: Mapping[str, str]) -> bool:
     Falla cerrado: cualquier otro valor, o la ausencia, es apagado.
     """
     return entorno.get(VAR_FIN_LLAMADA_ACTIVA, "").strip().lower() == "true"
+
+
+def modo_checkin(entorno: Mapping[str, str]) -> str:
+    """Modo del check-in: `guion` o `nova`; falla cerrado a `guion`.
+
+    Ausente es `guion` sin ruido; un valor que no es ninguno de los dos también
+    es `guion`, y se anota en el log (sin el valor).
+    """
+    texto = entorno.get(VAR_MODO_CHECKIN, "")
+    if texto in (MODO_GUION, MODO_NOVA):
+        return texto
+    if texto.strip():
+        logger.warning("modo_checkin_invalido")
+    return MODO_GUION
+
+
+def flujo_checkin_nova(entorno: Mapping[str, str]) -> str:
+    """Id del flujo del check-in Nova; obligatorio en modo `nova`.
+
+    Lanza `ErrorConfiguracion` nombrando la variable, nunca su valor.
+    """
+    valor = entorno.get(VAR_FLUJO_CHECKIN_NOVA, "").strip()
+    if not flujo_conversacion_valido(valor):
+        raise ErrorConfiguracion(
+            f"Falta la variable {VAR_FLUJO_CHECKIN_NOVA} (o no es válida)."
+        )
+    return valor
 
 
 def flujo_conversacion_valido(valor: str) -> bool:
