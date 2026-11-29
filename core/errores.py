@@ -110,3 +110,27 @@ class ProtocoloInvalido(ErrorCallbot):
     """Un protocolo (árbol de preguntas) está mal definido: error de programa."""
 
     codigo = "protocolo_invalido"
+
+
+class TranscripcionInvalida(ErrorCallbot):
+    """La transcripción de la llamada no tiene el formato esperado."""
+
+    codigo = "transcripcion_invalida"
+
+
+class ErrorExtractor(ErrorCallbot):
+    """Fallo al llamar al modelo que extrae los datos (lo lanza el adaptador)."""
+
+    codigo = "error_extractor"
+
+
+class SalidaExtractorInvalida(ErrorCallbot):
+    """La salida del modelo no tiene la forma mínima esperada."""
+
+    codigo = "salida_extractor_invalida"
+
+
+class ErrorAlmacenamiento(ErrorCallbot):
+    """Fallo al leer un objeto del almacenamiento (lo lanza el adaptador)."""
+
+    codigo = "error_almacenamiento"

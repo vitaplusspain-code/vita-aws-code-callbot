@@ -1,0 +1,18 @@
+{
+  "Version": "1.1.0",
+  "Channel": "VOICE",
+  "JobStatus": "COMPLETED",
+  "LanguageCode": "es-ES",
+  "CustomerMetadata": {"ContactId": "9b1f6c1e-0a54-4d52-8f3a-2f6e7c1d4a10"},
+  "Participants": [
+    {"ParticipantId": "AGENT", "ParticipantRole": "AGENT"},
+    {"ParticipantId": "CUSTOMER", "ParticipantRole": "CUSTOMER"}
+  ],
+  "Transcript": [
+    {"Id": "1", "ParticipantId": "AGENT", "ParticipantRole": "AGENT", "Content": "Hola Carmen, soy el asistente automático de VitaPlus. ¿Cómo ha dormido esta noche?", "BeginOffsetMillis": 0, "EndOffsetMillis": 4000},
+    {"Id": "2", "ParticipantId": "CUSTOMER", "ParticipantRole": "CUSTOMER", "Content": "Pues he dormido regular, me desperté varias veces.", "BeginOffsetMillis": 4500, "EndOffsetMillis": 8000},
+    {"Id": "3", "ParticipantId": "AGENT", "ParticipantRole": "AGENT", "Content": "¿Ha comido bien hoy?", "BeginOffsetMillis": 8500, "EndOffsetMillis": 10000},
+    {"Id": "4", "ParticipantId": "CUSTOMER", "ParticipantRole": "CUSTOMER", "Content": "Sí, he comido bien, hoy me ha traído la comida mi vecina.", "BeginOffsetMillis": 10500, "EndOffsetMillis": 14000},
+    {"Id": "5", "ParticipantId": "AGENT", "ParticipantRole": "AGENT", "Content": "Me alegro. Que tenga un buen día.", "BeginOffsetMillis": 14500, "EndOffsetMillis": 16000}
+  ]
+}
