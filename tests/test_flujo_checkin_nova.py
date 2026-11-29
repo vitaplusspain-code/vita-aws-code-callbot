@@ -1,0 +1,268 @@
+"""El flujo de Connect con Nova Sonic cumple el contrato y no lleva datos reales."""
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parent.parent
+FLUJO = RAIZ / "connect" / "nova" / "flujo-checkin-nova.json"
+ACTUAL = RAIZ / "connect" / "flujo-checkin.json"
+GUIA = RAIZ / "connect" / "nova" / "flujo-checkin-nova.md"
+
+IDENTIFICACION = "Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus."
+LAMBDAS = {
+    "SUSTITUIR_ARN_LAMBDA_NOVA_DATOS_SESION": "vita-dev-callbot-nova-datos-sesion",
+    "SUSTITUIR_ARN_LAMBDA_NOVA_HERRAMIENTAS": "vita-dev-callbot-nova-herramientas",
+}
+
+Accion = dict[str, object]
+Acciones = dict[str, Accion]
+
+
+@pytest.fixture(scope="module")
+def flujo() -> dict[str, object]:
+    return json.loads(FLUJO.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def acciones(flujo: dict[str, object]) -> Acciones:
+    return {a["Identifier"]: a for a in flujo["Actions"]}
+
+
+def _destinos(accion: Accion) -> list[str]:
+    t = accion["Transitions"]
+    destinos = [t["NextAction"]] if "NextAction" in t else []
+    destinos += [c["NextAction"] for c in t.get("Conditions", [])]
+    destinos += [e["NextAction"] for e in t.get("Errors", [])]
+    return destinos
+
+
+def _de_tipo(acciones: Acciones, tipo: str) -> list[Accion]:
+    return [a for a in acciones.values() if a["Type"] == tipo]
+
+
+def _textos(acciones: Acciones) -> list[str]:
+    return [a["Parameters"]["Text"] for a in _de_tipo(acciones, "MessageParticipant")]
+
+
+def test_json_valido_y_transiciones_existentes(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    assert flujo["Version"] == "2019-10-30"
+    assert flujo["StartAction"] in acciones
+    assert len(acciones) == len(flujo["Actions"])
+    for accion in acciones.values():
+        for destino in _destinos(accion):
+            assert destino in acciones
+
+
+def test_todos_los_bloques_son_alcanzables(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    vistas: set[str] = set()
+    pendientes = [flujo["StartAction"]]
+    while pendientes:
+        actual = pendientes.pop()
+        if actual not in vistas:
+            vistas.add(actual)
+            pendientes.extend(_destinos(acciones[actual]))
+    assert vistas == set(acciones)
+
+
+def test_todos_los_bloques_tienen_salida_de_error(acciones: Acciones) -> None:
+    for accion in acciones.values():
+        if accion["Type"] == "DisconnectParticipant":
+            assert accion["Transitions"] == {}
+        else:
+            assert accion["Transitions"].get("Errors"), accion["Type"]
+
+
+def test_orden_del_flujo(flujo: dict[str, object], acciones: Acciones) -> None:
+    tipos = []
+    actual = acciones[flujo["StartAction"]]
+    while "NextAction" in actual["Transitions"]:
+        tipos.append(actual["Type"])
+        actual = acciones[actual["Transitions"]["NextAction"]]
+    assert tipos == [
+        "UpdateContactTextToSpeechVoice",
+        "UpdateContactData",
+        "MessageParticipant",
+        "CreateWisdomSession",
+        "InvokeLambdaFunction",
+        "ConnectParticipantWithLexBot",
+    ]
+
+
+def test_voz_lupe_generative_e_idioma(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    voz = acciones[flujo["StartAction"]]["Parameters"]
+    assert voz["TextToSpeechVoice"] == "Lupe"
+    assert voz["TextToSpeechStyle"] == "Generative"
+    (datos,) = _de_tipo(acciones, "UpdateContactData")
+    assert datos["Parameters"] == {"LanguageCode": "es-ES"}
+
+
+def test_aparece_la_identificacion_de_vita(acciones: Acciones) -> None:
+    assert IDENTIFICACION in _textos(acciones)
+
+
+def test_lex_usa_qinconnectintent_y_marcador_de_alias(acciones: Acciones) -> None:
+    (lex,) = _de_tipo(acciones, "ConnectParticipantWithLexBot")
+    assert lex["Parameters"]["LexV2Bot"] == {"AliasArn": "SUSTITUIR_ARN_ALIAS_BOT_NOVA"}
+    operandos = [
+        o for c in lex["Transitions"]["Conditions"] for o in c["Condition"]["Operands"]
+    ]
+    assert operandos == ["AMAZON.QinConnectIntent"]
+
+
+def _compare(acciones: Acciones, valor: str) -> Accion:
+    (compare,) = [
+        a
+        for a in _de_tipo(acciones, "Compare")
+        if a["Parameters"]["ComparisonValue"] == valor
+    ]
+    return compare
+
+
+def _por_valor(compare: Accion) -> dict[str, str]:
+    return {
+        c["Condition"]["Operands"][0]: c["NextAction"]
+        for c in compare["Transitions"]["Conditions"]
+    }
+
+
+def _texto_y_siguiente(acciones: Acciones, identificador: str) -> tuple[str, str]:
+    accion = acciones[identificador]
+    assert accion["Type"] == "MessageParticipant"
+    return accion["Parameters"]["Text"], accion["Transitions"]["NextAction"]
+
+
+def test_emergencia_invoca_la_lambda_y_decide_si_avisa_a_la_familia(
+    acciones: Acciones,
+) -> None:
+    compare = _compare(acciones, "$.Lex.SessionAttributes.Tool")
+    por_valor = _por_valor(compare)
+    herramienta = acciones[por_valor["emergencia"]]
+    atributos = herramienta["Parameters"]["LambdaInvocationAttributes"]
+    assert atributos == {"accion": "emergencia"}
+
+    avisado = _compare(acciones, "$.External.resultado")
+    assert herramienta["Transitions"]["NextAction"] == avisado["Identifier"]
+    assert set(_por_valor(avisado)) == {"avisado"}
+
+    con_familia, fin = _texto_y_siguiente(acciones, _por_valor(avisado)["avisado"])
+    assert "Avisamos a su familia" in con_familia
+    assert acciones[fin]["Type"] == "DisconnectParticipant"
+
+    # Cualquier otro resultado y los errores: solo el 112 y el 024.
+    destinos = {e["NextAction"] for e in avisado["Transitions"]["Errors"]}
+    destinos |= {e["NextAction"] for e in herramienta["Transitions"]["Errors"]}
+    assert len(destinos) == 1
+    sin_familia, fin = _texto_y_siguiente(acciones, destinos.pop())
+    assert "familia" not in sin_familia
+    assert acciones[fin]["Type"] == "DisconnectParticipant"
+    for texto in (con_familia, sin_familia):
+        assert "112" in texto
+        assert "024" in texto
+        assert "llame" in texto  # de usted
+
+
+def test_complete_va_a_la_despedida_con_el_112(acciones: Acciones) -> None:
+    compare = _compare(acciones, "$.Lex.SessionAttributes.Tool")
+    assert set(_por_valor(compare)) == {"emergencia", "Complete"}
+
+    texto, fin = _texto_y_siguiente(acciones, _por_valor(compare)["Complete"])
+    assert "Si necesita ayuda urgente, llame al 112." in texto
+    assert acciones[fin]["Type"] == "DisconnectParticipant"
+
+
+def test_tool_desconocido_o_sin_coincidencia_falla_cerrado(
+    acciones: Acciones,
+) -> None:
+    compare = _compare(acciones, "$.Lex.SessionAttributes.Tool")
+    errores = {
+        e["ErrorType"]: e["NextAction"] for e in compare["Transitions"]["Errors"]
+    }
+    assert set(errores) == {"NoMatchingCondition", "NoMatchingError"}
+    assert len(set(errores.values())) == 1
+    texto, _ = _texto_y_siguiente(acciones, errores["NoMatchingCondition"])
+    assert texto in _textos_de_error_actual()
+    assert "112" in texto
+    assert "024" in texto
+
+
+def test_errores_de_voz_e_idioma_van_al_cierre_de_error(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    voz = acciones[flujo["StartAction"]]
+    (idioma,) = _de_tipo(acciones, "UpdateContactData")
+    for accion in (voz, idioma):
+        (error,) = accion["Transitions"]["Errors"]
+        texto, _ = _texto_y_siguiente(acciones, error["NextAction"])
+        assert texto in _textos_de_error_actual()
+
+
+def test_las_lambdas_no_reciben_call_id(acciones: Acciones) -> None:
+    for accion in _de_tipo(acciones, "InvokeLambdaFunction"):
+        assert "call_id" not in accion["Parameters"]["LambdaInvocationAttributes"]
+
+
+def test_la_copia_local_de_la_ruta_nova_queda_ignorada() -> None:
+    resultado = subprocess.run(
+        ["git", "check-ignore", "-q", "connect/nova/flujo-checkin-nova.local.json"],
+        cwd=RAIZ,
+        check=False,
+    )
+    assert resultado.returncode == 0
+
+
+def _textos_de_error_actual() -> list[str]:
+    actual = json.loads(ACTUAL.read_text(encoding="utf-8"))
+    return [
+        a["Parameters"]["Text"]
+        for a in actual["Actions"]
+        if a["Type"] == "MessageParticipant"
+    ]
+
+
+def test_el_cierre_de_error_es_el_del_flujo_actual(acciones: Acciones) -> None:
+    actual = json.loads(ACTUAL.read_text(encoding="utf-8"))
+    (cierre,) = [
+        a["Parameters"]["Text"]
+        for a in actual["Actions"]
+        if a["Type"] == "MessageParticipant"
+    ]
+    assert cierre in _textos(acciones)
+
+
+def test_lambdas_del_contrato(acciones: Acciones) -> None:
+    usadas = {
+        a["Parameters"]["LambdaFunctionARN"]
+        for a in _de_tipo(acciones, "InvokeLambdaFunction")
+    }
+    assert usadas == set(LAMBDAS)
+    guia = GUIA.read_text(encoding="utf-8")
+    for marcador, nombre in LAMBDAS.items():
+        assert marcador in guia
+        assert nombre in guia
+    assert "vita-dev-callbot-flujo-checkin-nova" in guia
+
+
+def test_sin_arn_ni_datos_reales_y_con_marcadores() -> None:
+    for fichero in (FLUJO, GUIA):
+        texto = fichero.read_text(encoding="utf-8")
+        assert "arn:" not in texto
+        assert not re.search(r"(?<![\w-])\d{12}(?![\w-])", texto)
+        assert not re.search(r"\+\d{6,}", texto)
+    marcadores = set(
+        re.findall(r"SUSTITUIR_[A-Z_]+", FLUJO.read_text(encoding="utf-8"))
+    )
+    assert marcadores == {
+        "SUSTITUIR_ARN_ASISTENTE_WISDOM",
+        "SUSTITUIR_ARN_ALIAS_BOT_NOVA",
+        *LAMBDAS,
+    }

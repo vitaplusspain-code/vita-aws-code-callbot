@@ -1,0 +1,390 @@
+{
+  "Version": "2019-10-30",
+  "StartAction": "a1f0c2d4-1b3e-4c55-8a01-000000000001",
+  "Metadata": {
+    "EntryPointPosition": {
+      "x": 40,
+      "y": 40
+    },
+    "ActionMetadata": {
+      "a1f0c2d4-1b3e-4c55-8a01-000000000001": {
+        "Position": {
+          "x": 200,
+          "y": 40
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000002": {
+        "Position": {
+          "x": 460,
+          "y": 40
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000003": {
+        "Position": {
+          "x": 720,
+          "y": 40
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000004": {
+        "Position": {
+          "x": 980,
+          "y": 40
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000005": {
+        "Position": {
+          "x": 1240,
+          "y": 40
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000006": {
+        "Position": {
+          "x": 1500,
+          "y": 40
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000007": {
+        "Position": {
+          "x": 1760,
+          "y": 40
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000008": {
+        "Position": {
+          "x": 2020,
+          "y": 40
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000009": {
+        "Position": {
+          "x": 200,
+          "y": 300
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-00000000000a": {
+        "Position": {
+          "x": 460,
+          "y": 300
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-00000000000b": {
+        "Position": {
+          "x": 720,
+          "y": 300
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-00000000000c": {
+        "Position": {
+          "x": 980,
+          "y": 300
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-00000000000d": {
+        "Position": {
+          "x": 1760,
+          "y": 300
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-00000000000e": {
+        "Position": {
+          "x": 2020,
+          "y": 300
+        }
+      }
+    }
+  },
+  "Actions": [
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000001",
+      "Type": "UpdateContactTextToSpeechVoice",
+      "Parameters": {
+        "TextToSpeechVoice": "Lupe",
+        "TextToSpeechEngine": "generative",
+        "TextToSpeechStyle": "Generative"
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000002",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000002",
+      "Type": "UpdateContactData",
+      "Parameters": {
+        "LanguageCode": "es-ES"
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000003",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000003",
+      "Type": "MessageParticipant",
+      "Parameters": {
+        "Text": "Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus."
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000004",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000004",
+      "Type": "CreateWisdomSession",
+      "Parameters": {
+        "WisdomAssistantArn": "SUSTITUIR_ARN_ASISTENTE_WISDOM"
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000005",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000005",
+      "Type": "InvokeLambdaFunction",
+      "Parameters": {
+        "LambdaFunctionARN": "SUSTITUIR_ARN_LAMBDA_NOVA_DATOS_SESION",
+        "InvocationTimeLimitSeconds": "8",
+        "InvocationType": "SYNCHRONOUS",
+        "ResponseValidation": {
+          "ResponseType": "STRING_MAP"
+        },
+        "LambdaInvocationAttributes": {}
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000006",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000006",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000006",
+      "Type": "ConnectParticipantWithLexBot",
+      "Parameters": {
+        "Text": "",
+        "LexV2Bot": {
+          "AliasArn": "SUSTITUIR_ARN_ALIAS_BOT_NOVA"
+        },
+        "LexSessionAttributes": {
+          "call_id": "$.Attributes.call_id"
+        }
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000007",
+        "Conditions": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000007",
+            "Condition": {
+              "Operator": "Equals",
+              "Operands": [
+                "AMAZON.QinConnectIntent"
+              ]
+            }
+          }
+        ],
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "InputTimeLimitExceeded"
+          },
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingCondition"
+          },
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000007",
+      "Type": "Compare",
+      "Parameters": {
+        "ComparisonValue": "$.Lex.SessionAttributes.Tool"
+      },
+      "Transitions": {
+        "Conditions": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000008",
+            "Condition": {
+              "Operator": "Equals",
+              "Operands": [
+                "emergencia"
+              ]
+            }
+          },
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000a",
+            "Condition": {
+              "Operator": "Equals",
+              "Operands": [
+                "Complete"
+              ]
+            }
+          }
+        ],
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingCondition"
+          },
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000008",
+      "Type": "InvokeLambdaFunction",
+      "Parameters": {
+        "LambdaFunctionARN": "SUSTITUIR_ARN_LAMBDA_NOVA_HERRAMIENTAS",
+        "InvocationTimeLimitSeconds": "8",
+        "InvocationType": "SYNCHRONOUS",
+        "ResponseValidation": {
+          "ResponseType": "STRING_MAP"
+        },
+        "LambdaInvocationAttributes": {
+          "accion": "emergencia"
+        }
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000d",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
+      "Type": "MessageParticipant",
+      "Parameters": {
+        "Text": "Por favor, cuelgue y llame ahora al 112. Si piensa en hacerse daño, llame al 024. Avisamos a su familia. Hasta luego."
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000000a",
+      "Type": "MessageParticipant",
+      "Parameters": {
+        "Text": "Gracias por hablar conmigo. Si necesita ayuda urgente, llame al 112. Hasta luego."
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+      "Type": "MessageParticipant",
+      "Parameters": {
+        "Text": "Lo siento, ha habido un problema y no puedo seguir hablando ahora. Si necesita ayuda urgente, llame al 112. Si piensa en hacerse daño, llame al 024. Hasta luego."
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+      "Type": "DisconnectParticipant",
+      "Parameters": {},
+      "Transitions": {}
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000000d",
+      "Type": "Compare",
+      "Parameters": {
+        "ComparisonValue": "$.External.resultado"
+      },
+      "Transitions": {
+        "Conditions": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
+            "Condition": {
+              "Operator": "Equals",
+              "Operands": [
+                "avisado"
+              ]
+            }
+          }
+        ],
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
+            "ErrorType": "NoMatchingCondition"
+          },
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
+      "Type": "MessageParticipant",
+      "Parameters": {
+        "Text": "Por favor, cuelgue y llame ahora al 112. Si piensa en hacerse daño, llame al 024. Hasta luego."
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    }
+  ]
+}
