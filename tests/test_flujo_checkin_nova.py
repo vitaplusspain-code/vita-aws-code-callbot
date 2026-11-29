@@ -2,6 +2,7 @@
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -118,42 +119,114 @@ def test_lex_usa_qinconnectintent_y_marcador_de_alias(acciones: Acciones) -> Non
     assert operandos == ["AMAZON.QinConnectIntent"]
 
 
-def test_emergencia_invoca_la_lambda_y_dice_112_y_024(acciones: Acciones) -> None:
-    (compare,) = _de_tipo(acciones, "Compare")
-    assert compare["Parameters"]["ComparisonValue"] == "$.Lex.SessionAttributes.Tool"
-    por_valor = {
+def _compare(acciones: Acciones, valor: str) -> Accion:
+    (compare,) = [
+        a
+        for a in _de_tipo(acciones, "Compare")
+        if a["Parameters"]["ComparisonValue"] == valor
+    ]
+    return compare
+
+
+def _por_valor(compare: Accion) -> dict[str, str]:
+    return {
         c["Condition"]["Operands"][0]: c["NextAction"]
         for c in compare["Transitions"]["Conditions"]
     }
-    assert set(por_valor) == {"emergencia", "Complete"}
+
+
+def _texto_y_siguiente(acciones: Acciones, identificador: str) -> tuple[str, str]:
+    accion = acciones[identificador]
+    assert accion["Type"] == "MessageParticipant"
+    return accion["Parameters"]["Text"], accion["Transitions"]["NextAction"]
+
+
+def test_emergencia_invoca_la_lambda_y_decide_si_avisa_a_la_familia(
+    acciones: Acciones,
+) -> None:
+    compare = _compare(acciones, "$.Lex.SessionAttributes.Tool")
+    por_valor = _por_valor(compare)
     herramienta = acciones[por_valor["emergencia"]]
     atributos = herramienta["Parameters"]["LambdaInvocationAttributes"]
-    assert atributos["accion"] == "emergencia"
-    mensaje = acciones[herramienta["Transitions"]["NextAction"]]
-    texto = mensaje["Parameters"]["Text"]
-    assert "112" in texto
-    assert "024" in texto
-    assert "llame" in texto  # de usted
-    siguiente = acciones[mensaje["Transitions"]["NextAction"]]
-    assert siguiente["Type"] == "DisconnectParticipant"
-    # Si falla la Lambda, el 112 se dice igualmente.
-    errores = herramienta["Transitions"]["Errors"]
-    assert errores[0]["NextAction"] == mensaje["Identifier"]
+    assert atributos == {"accion": "emergencia"}
+
+    avisado = _compare(acciones, "$.External.resultado")
+    assert herramienta["Transitions"]["NextAction"] == avisado["Identifier"]
+    assert set(_por_valor(avisado)) == {"avisado"}
+
+    con_familia, fin = _texto_y_siguiente(acciones, _por_valor(avisado)["avisado"])
+    assert "Avisamos a su familia" in con_familia
+    assert acciones[fin]["Type"] == "DisconnectParticipant"
+
+    # Cualquier otro resultado y los errores: solo el 112 y el 024.
+    destinos = {e["NextAction"] for e in avisado["Transitions"]["Errors"]}
+    destinos |= {e["NextAction"] for e in herramienta["Transitions"]["Errors"]}
+    assert len(destinos) == 1
+    sin_familia, fin = _texto_y_siguiente(acciones, destinos.pop())
+    assert "familia" not in sin_familia
+    assert acciones[fin]["Type"] == "DisconnectParticipant"
+    for texto in (con_familia, sin_familia):
+        assert "112" in texto
+        assert "024" in texto
+        assert "llame" in texto  # de usted
 
 
-def test_complete_y_no_coincide_van_a_la_despedida(acciones: Acciones) -> None:
-    (compare,) = _de_tipo(acciones, "Compare")
+def test_complete_va_a_la_despedida_con_el_112(acciones: Acciones) -> None:
+    compare = _compare(acciones, "$.Lex.SessionAttributes.Tool")
+    assert set(_por_valor(compare)) == {"emergencia", "Complete"}
+
+    texto, fin = _texto_y_siguiente(acciones, _por_valor(compare)["Complete"])
+    assert "Si necesita ayuda urgente, llame al 112." in texto
+    assert acciones[fin]["Type"] == "DisconnectParticipant"
+
+
+def test_tool_desconocido_o_sin_coincidencia_falla_cerrado(
+    acciones: Acciones,
+) -> None:
+    compare = _compare(acciones, "$.Lex.SessionAttributes.Tool")
     errores = {
         e["ErrorType"]: e["NextAction"] for e in compare["Transitions"]["Errors"]
     }
-    complete = next(
-        c["NextAction"]
-        for c in compare["Transitions"]["Conditions"]
-        if c["Condition"]["Operands"] == ["Complete"]
+    assert set(errores) == {"NoMatchingCondition", "NoMatchingError"}
+    assert len(set(errores.values())) == 1
+    texto, _ = _texto_y_siguiente(acciones, errores["NoMatchingCondition"])
+    assert texto in _textos_de_error_actual()
+    assert "112" in texto
+    assert "024" in texto
+
+
+def test_errores_de_voz_e_idioma_van_al_cierre_de_error(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    voz = acciones[flujo["StartAction"]]
+    (idioma,) = _de_tipo(acciones, "UpdateContactData")
+    for accion in (voz, idioma):
+        (error,) = accion["Transitions"]["Errors"]
+        texto, _ = _texto_y_siguiente(acciones, error["NextAction"])
+        assert texto in _textos_de_error_actual()
+
+
+def test_las_lambdas_no_reciben_call_id(acciones: Acciones) -> None:
+    for accion in _de_tipo(acciones, "InvokeLambdaFunction"):
+        assert "call_id" not in accion["Parameters"]["LambdaInvocationAttributes"]
+
+
+def test_la_copia_local_de_la_ruta_nova_queda_ignorada() -> None:
+    resultado = subprocess.run(
+        ["git", "check-ignore", "-q", "connect/nova/flujo-checkin-nova.local.json"],
+        cwd=RAIZ,
+        check=False,
     )
-    assert errores["NoMatchingCondition"] == complete
-    destino = acciones[acciones[complete]["Transitions"]["NextAction"]]
-    assert destino["Type"] == "DisconnectParticipant"
+    assert resultado.returncode == 0
+
+
+def _textos_de_error_actual() -> list[str]:
+    actual = json.loads(ACTUAL.read_text(encoding="utf-8"))
+    return [
+        a["Parameters"]["Text"]
+        for a in actual["Actions"]
+        if a["Type"] == "MessageParticipant"
+    ]
 
 
 def test_el_cierre_de_error_es_el_del_flujo_actual(acciones: Acciones) -> None:

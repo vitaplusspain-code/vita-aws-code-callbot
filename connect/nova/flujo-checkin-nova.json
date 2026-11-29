@@ -78,6 +78,18 @@
           "x": 980,
           "y": 300
         }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-00000000000d": {
+        "Position": {
+          "x": 1760,
+          "y": 300
+        }
+      },
+      "a1f0c2d4-1b3e-4c55-8a01-00000000000e": {
+        "Position": {
+          "x": 2020,
+          "y": 300
+        }
       }
     }
   },
@@ -94,7 +106,7 @@
         "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000002",
         "Errors": [
           {
-            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
             "ErrorType": "NoMatchingError"
           }
         ]
@@ -110,7 +122,7 @@
         "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000003",
         "Errors": [
           {
-            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
             "ErrorType": "NoMatchingError"
           }
         ]
@@ -158,9 +170,7 @@
         "ResponseValidation": {
           "ResponseType": "STRING_MAP"
         },
-        "LambdaInvocationAttributes": {
-          "call_id": "$.Attributes.call_id"
-        }
+        "LambdaInvocationAttributes": {}
       },
       "Transitions": {
         "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000006",
@@ -242,7 +252,7 @@
         ],
         "Errors": [
           {
-            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000a",
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
             "ErrorType": "NoMatchingCondition"
           },
           {
@@ -263,15 +273,14 @@
           "ResponseType": "STRING_MAP"
         },
         "LambdaInvocationAttributes": {
-          "accion": "emergencia",
-          "call_id": "$.Attributes.call_id"
+          "accion": "emergencia"
         }
       },
       "Transitions": {
-        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000d",
         "Errors": [
           {
-            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
             "ErrorType": "NoMatchingError"
           }
         ]
@@ -297,7 +306,7 @@
       "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000000a",
       "Type": "MessageParticipant",
       "Parameters": {
-        "Text": "Gracias por hablar conmigo. Hasta luego."
+        "Text": "Gracias por hablar conmigo. Si necesita ayuda urgente, llame al 112. Hasta luego."
       },
       "Transitions": {
         "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
@@ -330,6 +339,52 @@
       "Type": "DisconnectParticipant",
       "Parameters": {},
       "Transitions": {}
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000000d",
+      "Type": "Compare",
+      "Parameters": {
+        "ComparisonValue": "$.External.resultado"
+      },
+      "Transitions": {
+        "Conditions": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
+            "Condition": {
+              "Operator": "Equals",
+              "Operands": [
+                "avisado"
+              ]
+            }
+          }
+        ],
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
+            "ErrorType": "NoMatchingCondition"
+          },
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
+      "Type": "MessageParticipant",
+      "Parameters": {
+        "Text": "Por favor, cuelgue y llame ahora al 112. Si piensa en hacerse daño, llame al 024. Hasta luego."
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
     }
   ]
 }
