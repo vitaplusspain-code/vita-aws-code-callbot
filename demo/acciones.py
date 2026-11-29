@@ -45,8 +45,11 @@ __all__ = [
     "ErrorDemo",
     "EstadoLlamada",
     "EstadoProtocolo",
+    "FichaNova",
+    "TIPO_AUTOLESION",
     "ResultadoAviso",
     "ResultadoCompania",
+    "Turno",
     "cargar_config",
     "crear_demo",
     "llamada_lanzada",
@@ -180,6 +183,37 @@ _SQL_RESUMEN = (
     "SELECT summary FROM callbot.callbot_checkin WHERE call_id = CAST(:call_id AS uuid)"
 )
 
+# Llamada de la conversación libre con Nova: lo guarda el procesado posterior.
+VERSION_NOVA = "nova-v1"
+ACCION_REVISION = "transcript_review"
+TIPO_AUTOLESION = "self_harm"
+ROL_MAYOR = "CUSTOMER"
+MAX_BYTES_TRANSCRIPCION = 5_000_000
+PREFIJO_CLAVE_TRANSCRIPCION = "Analysis/Voice/"
+
+
+def _clave_valida(clave: object) -> bool:
+    """Solo se lee de S3 lo que cuelga de Analysis/Voice/ y acaba en .json."""
+    return (
+        isinstance(clave, str)
+        and clave.startswith(PREFIJO_CLAVE_TRANSCRIPCION)
+        and clave.endswith(".json")
+        and ".." not in clave
+    )
+
+
+_SQL_FICHA_NOVA = (
+    "SELECT c.transcript_s3_key, k.summary, k.explanation, k.follow_up_topics, "
+    "(EXISTS (SELECT 1 FROM callbot.callbot_observation o WHERE o.call_id = c.id "
+    f"AND o.question_version = '{VERSION_NOVA}') "
+    "OR EXISTS (SELECT 1 FROM callbot.callbot_risk_signal r WHERE r.call_id = c.id "
+    f"AND r.action_taken = '{ACCION_REVISION}')) AS es_nova, "
+    "EXISTS (SELECT 1 FROM callbot.callbot_risk_signal s WHERE s.call_id = c.id "
+    f"AND s.kind = '{TIPO_AUTOLESION}') AS autolesion "
+    "FROM callbot.callbot_call c LEFT JOIN callbot.callbot_checkin k "
+    "ON k.call_id = c.id WHERE c.id = CAST(:call_id AS uuid)"
+)
+
 _EXPLICACION = {
     "sos": "El reloj ha enviado una alarma SOS (demo).",
     "fall": "El reloj ha detectado una caída (demo).",
@@ -206,6 +240,8 @@ class Config:
     lanzador: str
     region: str
     profile: str
+    # Opcional: sin él, la demo no enseña la transcripción de las llamadas Nova.
+    bucket_transcripciones: str = ""
 
 
 def cargar_config(entorno: Mapping[str, str]) -> Config:
@@ -227,6 +263,7 @@ def cargar_config(entorno: Mapping[str, str]) -> Config:
         lanzador=valores["LANZADOR_FUNCION"],
         region=valores["AWS_REGION"],
         profile=valores["AWS_PROFILE"],
+        bucket_transcripciones=entorno.get("TRANSCRIPCIONES_BUCKET", "").strip(),
     )
 
 
@@ -270,6 +307,69 @@ class EstadoProtocolo:
     escalado_ya: bool
     validacion_humana: bool
     emergencias: bool
+
+
+@dataclass(frozen=True)
+class FichaNova:
+    """Lo que guarda la conversación libre con Nova tras colgar."""
+
+    resumen: str | None
+    explicacion: str | None
+    temas: tuple[str, ...]
+    clave_transcripcion: str | None
+    # Falla cerrado: True salvo que la base diga expresamente que no hay.
+    autolesion: bool = True
+
+
+@dataclass(frozen=True)
+class Turno:
+    """Una intervención de la transcripción; `es_mayor` solo para CUSTOMER."""
+
+    es_mayor: bool
+    texto: str
+
+
+def _json_o_valor(crudo: object) -> object:
+    """La Data API puede devolver un jsonb ya decodificado o como texto."""
+    if isinstance(crudo, str):
+        try:
+            return json.loads(crudo)
+        except ValueError:
+            return crudo
+    return crudo
+
+
+def _explicacion(crudo: object) -> str | None:
+    valor = _json_o_valor(crudo)
+    if isinstance(valor, dict):
+        valor = valor.get("texto")
+    return valor if isinstance(valor, str) and valor else None
+
+
+def _temas(crudo: object) -> tuple[str, ...]:
+    valor = _json_o_valor(crudo)
+    if not isinstance(valor, list):
+        return ()
+    return tuple(t for t in valor if isinstance(t, str) and t)
+
+
+def _turnos(documento: object) -> list[Turno]:
+    """Turnos del JSON de Contact Lens; solo CUSTOMER cuenta como la persona mayor."""
+    if not isinstance(documento, dict):
+        raise ErrorDemo("La transcripción tiene un formato inesperado.")
+    roles = {
+        str(p.get("ParticipantId")): p.get("ParticipantRole")
+        for p in documento.get("Participants") or []
+        if isinstance(p, dict)
+    }
+    turnos = []
+    for item in documento.get("Transcript") or []:
+        if not isinstance(item, dict) or not item.get("Content"):
+            continue
+        participante = str(item.get("ParticipantId", ""))
+        rol = item.get("ParticipantRole") or roles.get(participante) or participante
+        turnos.append(Turno(rol == ROL_MAYOR, str(item["Content"])))
+    return turnos
 
 
 def _fase(fila: Mapping[str, Any]) -> str:
@@ -390,6 +490,7 @@ class Demo:
         rds: Any,
         lambda_: Any,
         *,
+        s3: Any = None,
         abrir_url: Callable[..., Any] = urllib.request.urlopen,
         ahora: Callable[[], datetime] = _ahora_madrid,
         esperar: Callable[[float], None] = time.sleep,
@@ -399,6 +500,7 @@ class Demo:
         self._config = config
         self._rds = rds
         self._lambda = lambda_
+        self._s3 = s3
         self._abrir_url = abrir_url
         self._ahora = ahora
         self._esperar = esperar
@@ -627,6 +729,48 @@ class Demo:
         filas = self._sql(_SQL_RESUMEN, [_param("call_id", call_id, uuid=True)])
         return filas[0].get("summary") if filas else None
 
+    def ficha_nova(self, call_id: str) -> FichaNova | None:
+        """Ficha de una llamada `nova-v1`; None si la llamada es de otra versión."""
+        filas = self._sql(_SQL_FICHA_NOVA, [_param("call_id", call_id, uuid=True)])
+        if not filas or filas[0].get("es_nova") is not True:
+            return None
+        fila = filas[0]
+        return FichaNova(
+            resumen=fila.get("summary") or None,
+            explicacion=_explicacion(fila.get("explanation")),
+            temas=_temas(fila.get("follow_up_topics")),
+            clave_transcripcion=fila.get("transcript_s3_key") or None,
+            autolesion=fila.get("autolesion") is not False,
+        )
+
+    @property
+    def transcripcion_disponible(self) -> bool:
+        """True si hay bucket configurado (si no, se oculta el desplegable)."""
+        return bool(self._config.bucket_transcripciones) and self._s3 is not None
+
+    def transcripcion(self, clave: str) -> list[Turno] | None:
+        """Turnos del JSON de Contact Lens; None si todavía no está en S3."""
+        if not self.transcripcion_disponible:
+            raise ErrorDemo("No hay bucket de transcripciones configurado.")
+        if not _clave_valida(clave):
+            raise ErrorDemo("La clave de la transcripción no es válida.")
+        try:
+            respuesta = self._s3.get_object(
+                Bucket=self._config.bucket_transcripciones, Key=clave
+            )
+            cuerpo = respuesta["Body"].read(MAX_BYTES_TRANSCRIPCION + 1)
+        except _ERRORES_AWS as error:
+            if _codigo(error) in ("NoSuchKey", "404"):
+                return None
+            raise _traducir_error(error) from None
+        if len(cuerpo) > MAX_BYTES_TRANSCRIPCION:
+            raise ErrorDemo("La transcripción es demasiado grande para enseñarla.")
+        try:
+            documento = json.loads(cuerpo)
+        except ValueError:
+            raise ErrorDemo("La transcripción es ilegible.") from None
+        return _turnos(documento)
+
 
 def llamada_lanzada(
     *, es_aviso: bool, estado: EstadoLlamada | None, caducado: bool
@@ -664,6 +808,7 @@ def crear_demo(config: Config) -> Demo:
             config=ConfigBoto(read_timeout=130, retries={"max_attempts": 0}),
         )
         rds = sesion.client("rds-data")
+        s3 = sesion.client("s3") if config.bucket_transcripciones else None
     except ProfileNotFound:
         raise ErrorDemo(
             f"No encuentro el perfil `{config.profile}`: ¿está montado `~/.aws` "
@@ -677,4 +822,4 @@ def crear_demo(config: Config) -> Demo:
         raise ErrorDemo(
             f"No he podido preparar la conexión con AWS (código {_codigo(error)})."
         ) from None
-    return Demo(config, rds, lambda_)
+    return Demo(config, rds, lambda_, s3=s3)
