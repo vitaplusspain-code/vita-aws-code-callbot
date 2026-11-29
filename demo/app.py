@@ -11,8 +11,6 @@ from acciones import (
     ErrorDemo,
     EstadoLlamada,
     EstadoProtocolo,
-    FichaNova,
-    Turno,
     cargar_config,
     crear_demo,
     llamada_lanzada,
@@ -28,6 +26,7 @@ from protocolos import (
     texto_escalado,
     texto_salida,
 )
+from vista_nova import pintar_ficha
 
 REFRESCO_S = 3
 ENFRIAMIENTO_S = 60
@@ -52,7 +51,6 @@ LLAMADA_LANZADA = ("Llamada realizada", "complete")
 AVISO_MODO_DIRECTO = (
     "El despliegue está en modo de aviso directo (ProtocolosActivos vacío)."
 )
-AVISO_TRANSCRIPCION_PENDIENTE = "La transcripción tarda unos minutos en estar lista."
 AVISO_SIN_RESULTADO = (
     "El teléfono del familiar ha sonado. Si contestó y pulsó 1 se verá aquí "
     "en una próxima versión."
@@ -149,54 +147,14 @@ def _hay_autolesion(senales: list[dict[str, Any]]) -> bool:
     return any(fila.get("kind") == TIPO_AUTOLESION for fila in senales)
 
 
-def _pintar_turnos(turnos: list[Turno]) -> None:
-    """Transcripción por turnos (texto plano, nunca markdown)."""
-    for turno in turnos:
-        st.text(f"{'Mayor' if turno.es_mayor else 'VITA'}: {turno.texto}")
-    if not turnos:
-        st.caption("La transcripción está vacía.")
-
-
-def _transcripcion(ficha: FichaNova, *, listo: bool) -> bool:
-    """Desplegable «Transcripción»; False si aún no está en S3."""
-    clave = ficha.clave_transcripcion
-    turnos = None
-    if listo and clave:
-        turnos = _demo().transcripcion(clave)
-    if turnos is None:
-        return False
-    with st.expander("Transcripción"):
-        _pintar_turnos(turnos)
-    return True
-
-
-def _guardado_nova(
-    ficha: FichaNova, senales: list[dict[str, Any]], *, listo: bool
-) -> None:
-    """Resumen, temas y transcripción de la conversación libre con Nova."""
-    if ficha.resumen:
-        st.info(ficha.resumen)
-    if ficha.explicacion:
-        st.caption(ficha.explicacion)
-    if ficha.temas:
-        st.markdown("**Temas de seguimiento**")
-        for tema in ficha.temas:
-            st.write(f"- {tema}")
-    # Con autolesión la transcripción también llevaría la frase: no se enseña.
-    mostrar = not _hay_autolesion(senales) and _demo().transcripcion_disponible
-    transcrita = mostrar and _transcripcion(ficha, listo=listo)
-    if not ficha.resumen or (mostrar and not transcrita):
-        st.info(AVISO_TRANSCRIPCION_PENDIENTE)
-        st.button("Refrescar", key="refrescar_nova")
-
-
 def _guardado(call_id: str, *, terminada: bool = False) -> tuple[int, bool]:
     """Enseña lo guardado en la llamada; devuelve (observaciones, hay resumen)."""
     observaciones = _demo().observaciones(call_id)
     senales = _demo().senales_de_riesgo(call_id)
     ficha = _demo().ficha_nova(call_id)
     resumen = ficha.resumen if ficha else _demo().resumen(call_id)
-    sin_frase = ficha is not None and _hay_autolesion(senales)
+    # Falla cerrado: en una llamada Nova, sin saber si hay autolesión, sin frases.
+    sin_frase = ficha is not None and (ficha.autolesion or _hay_autolesion(senales))
     izquierda, derecha = st.columns(2)
     with izquierda:
         st.markdown("**Observaciones**")
@@ -215,7 +173,7 @@ def _guardado(call_id: str, *, terminada: bool = False) -> tuple[int, bool]:
         if not senales:
             st.caption("Ninguna.")
     if ficha is not None:
-        _guardado_nova(ficha, senales, listo=terminada or bool(resumen))
+        pintar_ficha(st, _demo(), ficha, listo=terminada or bool(resumen))
     elif resumen:
         st.info(resumen)
     return len(observaciones), bool(resumen)

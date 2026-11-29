@@ -189,12 +189,27 @@ ACCION_REVISION = "transcript_review"
 TIPO_AUTOLESION = "self_harm"
 ROL_MAYOR = "CUSTOMER"
 MAX_BYTES_TRANSCRIPCION = 5_000_000
+PREFIJO_CLAVE_TRANSCRIPCION = "Analysis/Voice/"
+
+
+def _clave_valida(clave: object) -> bool:
+    """Solo se lee de S3 lo que cuelga de Analysis/Voice/ y acaba en .json."""
+    return (
+        isinstance(clave, str)
+        and clave.startswith(PREFIJO_CLAVE_TRANSCRIPCION)
+        and clave.endswith(".json")
+        and ".." not in clave
+    )
+
+
 _SQL_FICHA_NOVA = (
     "SELECT c.transcript_s3_key, k.summary, k.explanation, k.follow_up_topics, "
     "(EXISTS (SELECT 1 FROM callbot.callbot_observation o WHERE o.call_id = c.id "
     f"AND o.question_version = '{VERSION_NOVA}') "
     "OR EXISTS (SELECT 1 FROM callbot.callbot_risk_signal r WHERE r.call_id = c.id "
-    f"AND r.action_taken = '{ACCION_REVISION}')) AS es_nova "
+    f"AND r.action_taken = '{ACCION_REVISION}')) AS es_nova, "
+    "EXISTS (SELECT 1 FROM callbot.callbot_risk_signal s WHERE s.call_id = c.id "
+    f"AND s.kind = '{TIPO_AUTOLESION}') AS autolesion "
     "FROM callbot.callbot_call c LEFT JOIN callbot.callbot_checkin k "
     "ON k.call_id = c.id WHERE c.id = CAST(:call_id AS uuid)"
 )
@@ -302,6 +317,8 @@ class FichaNova:
     explicacion: str | None
     temas: tuple[str, ...]
     clave_transcripcion: str | None
+    # Falla cerrado: True salvo que la base diga expresamente que no hay.
+    autolesion: bool = True
 
 
 @dataclass(frozen=True)
@@ -723,6 +740,7 @@ class Demo:
             explicacion=_explicacion(fila.get("explanation")),
             temas=_temas(fila.get("follow_up_topics")),
             clave_transcripcion=fila.get("transcript_s3_key") or None,
+            autolesion=fila.get("autolesion") is not False,
         )
 
     @property
@@ -734,6 +752,8 @@ class Demo:
         """Turnos del JSON de Contact Lens; None si todavía no está en S3."""
         if not self.transcripcion_disponible:
             raise ErrorDemo("No hay bucket de transcripciones configurado.")
+        if not _clave_valida(clave):
+            raise ErrorDemo("La clave de la transcripción no es válida.")
         try:
             respuesta = self._s3.get_object(
                 Bucket=self._config.bucket_transcripciones, Key=clave
