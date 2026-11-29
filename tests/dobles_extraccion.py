@@ -50,12 +50,16 @@ class RepositorioFalso:
         self.senales: tuple[SenalRiesgo, ...] = ()
         self.resultado: ResultadoExtraccion | None = None
         self.sin_frases: bool | None = None
+        self.extraida = False
 
     def llamada_por_contacto(self, contacto_id: str) -> LlamadaExtraccion | None:
         return self.llamada
 
     def catalogo(self) -> tuple[Indicador, ...]:
         return CATALOGO
+
+    def ya_extraida(self, llamada: LlamadaExtraccion) -> bool:
+        return self.extraida
 
     def guardar_transcripcion(self, llamada: LlamadaExtraccion, clave: str) -> None:
         self.eventos.append("transcripcion")

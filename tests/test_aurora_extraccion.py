@@ -290,10 +290,9 @@ def test_guarda_riesgo_una_vez_por_tipo_y_la_autolesion_sin_frase() -> None:
         stubber.assert_no_pending_responses()
 
 
-def test_guarda_ficha_y_observaciones_con_version_nova() -> None:
+def test_guarda_observaciones_con_version_nova_y_la_ficha_la_ultima() -> None:
     cliente = _cliente()
     with Stubber(cliente) as stubber:
-        _escritura(stubber, modulo.SQL_FICHA, _params_ficha(), 1)
         _escritura(
             stubber,
             modulo.SQL_OBSERVACION,
@@ -306,6 +305,7 @@ def test_guarda_ficha_y_observaciones_con_version_nova() -> None:
             _params_obs("animo_motivo", None, "Se siente sola", "no viene nadie"),
             0,  # ya estaba: repetir es seguro
         )
+        _escritura(stubber, modulo.SQL_FICHA, _params_ficha(), 1)
 
         _adaptador(cliente).guardar_extraccion(LLAMADA, _resultado(), sin_frases=False)
 
@@ -316,13 +316,13 @@ def test_con_autolesion_las_observaciones_van_sin_frase() -> None:
     cliente = _cliente()
     resultado = _resultado(observaciones=(_resultado().observaciones[0],))
     with Stubber(cliente) as stubber:
-        _escritura(stubber, modulo.SQL_FICHA, _params_ficha(), 1)
         _escritura(
             stubber,
             modulo.SQL_OBSERVACION,
             _params_obs("sueno", "regular", None, ""),
             1,
         )
+        _escritura(stubber, modulo.SQL_FICHA, _params_ficha(), 1)
 
         _adaptador(cliente).guardar_extraccion(LLAMADA, resultado, sin_frases=True)
 
@@ -340,23 +340,21 @@ def test_sin_explicacion_se_guarda_nula() -> None:
         stubber.assert_no_pending_responses()
 
 
-def test_ficha_sin_llamada_corta_antes_de_las_observaciones() -> None:
+def test_ficha_sin_llamada_es_error() -> None:
     cliente = _cliente()
+    resultado = _resultado(observaciones=())
     with Stubber(cliente) as stubber:
         _escritura(stubber, modulo.SQL_FICHA, _params_ficha(), 0)
 
         with pytest.raises(ErrorBaseDatos):
-            _adaptador(cliente).guardar_extraccion(
-                LLAMADA, _resultado(), sin_frases=False
-            )
-
-        stubber.assert_no_pending_responses()
+            _adaptador(cliente).guardar_extraccion(LLAMADA, resultado, sin_frases=False)
 
 
-def test_filas_inesperadas_en_una_observacion_son_error() -> None:
+def test_filas_inesperadas_en_una_observacion_son_error_y_no_escriben_la_ficha() -> (
+    None
+):
     cliente = _cliente()
     with Stubber(cliente) as stubber:
-        _escritura(stubber, modulo.SQL_FICHA, _params_ficha(), 1)
         _escritura(
             stubber,
             modulo.SQL_OBSERVACION,
@@ -368,3 +366,31 @@ def test_filas_inesperadas_en_una_observacion_son_error() -> None:
             _adaptador(cliente).guardar_extraccion(
                 LLAMADA, _resultado(), sin_frases=False
             )
+
+        stubber.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize("ya", [True, False])
+def test_ya_extraida_lee_la_marca_de_la_ficha(ya: bool) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(
+            stubber,
+            modulo.SQL_YA_EXTRAIDA,
+            [param_uuid("call_id", CALL_ID)],
+            [{"ya": ya}],
+        )
+
+        assert _adaptador(cliente).ya_extraida(LLAMADA) is ya
+
+
+@pytest.mark.parametrize("filas", [[], [{"ya": True}, {"ya": True}], [{"ya": "si"}]])
+def test_ya_extraida_con_respuesta_rara_es_datos_invalidos(filas: list[Any]) -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(
+            stubber, modulo.SQL_YA_EXTRAIDA, [param_uuid("call_id", CALL_ID)], filas
+        )
+
+        with pytest.raises(DatosInvalidos):
+            _adaptador(cliente).ya_extraida(LLAMADA)

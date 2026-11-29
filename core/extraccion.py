@@ -8,7 +8,7 @@ un aviso en el log (sin el texto) y no tumba el resto.
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from core.errores import SalidaExtractorInvalida
@@ -18,12 +18,16 @@ from core.transcripcion import Transcripcion
 __all__ = [
     "LONGITUD_MAXIMA_RESUMEN",
     "LONGITUD_MAXIMA_TEXTO",
+    "MINIMO_CARACTERES_VERBATIM",
+    "MINIMO_PALABRAS_VERBATIM",
+    "TEXTO_RIESGO_GRAVE",
     "MAXIMO_TEMAS",
     "TIPOS_ADMITIDOS",
     "Indicador",
     "ObservacionExtraida",
     "ResultadoExtraccion",
     "esquema_salida",
+    "sanear_por_autolesion",
     "validar_salida",
 ]
 
@@ -38,6 +42,11 @@ TIPOS_ADMITIDOS = (TIPO_ENUM, TIPO_TEXTO)
 LONGITUD_MAXIMA_RESUMEN = 4000  # CHECK de `callbot_checkin.summary`
 LONGITUD_MAXIMA_TEXTO = 1000  # CHECK de `value_text` y `verbatim`
 LONGITUD_MAXIMA_TEMA = 200
+# Un verbatim tiene que ser algo más que una palabra suelta: al menos 3 palabras
+# o 12 caracteres (normalizados).
+MINIMO_PALABRAS_VERBATIM = 3
+MINIMO_CARACTERES_VERBATIM = 12
+TEXTO_RIESGO_GRAVE = "Conversación con señal de riesgo grave: revisar la grabación"
 MAXIMO_TEMAS = 5
 
 
@@ -124,15 +133,28 @@ def _descartar(motivo: str, codigo: str | None = None) -> None:
     )
 
 
+def _contiene(frase: str, buscado: str) -> bool:
+    """`buscado` (ya normalizado) está en `frase`, por palabras completas."""
+    return f" {buscado} " in f" {normalizar(frase)} "
+
+
 def _dicho_por_el_mayor(verbatim: str, transcripcion: Transcripcion) -> bool:
-    """El verbatim (normalizado, por palabras) está dentro de un turno del mayor."""
+    """El verbatim es una frase literal del mayor y solo del mayor.
+
+    Se compara normalizado y por palabras. Se exige una longitud mínima (un
+    «sí» suelto encaja en cualquier turno) y que no aparezca también en un turno
+    de la IA: si el asistente lo dijo, no se puede atribuir al mayor.
+    """
     buscado = normalizar(verbatim)
-    if not buscado:
-        return False
-    return any(
-        f" {buscado} " in f" {normalizar(frase)} "
-        for frase in transcripcion.frases_mayor()
+    largo = (
+        len(buscado.split()) >= MINIMO_PALABRAS_VERBATIM
+        or len(buscado) >= MINIMO_CARACTERES_VERBATIM
     )
+    if not largo:
+        return False
+    if any(_contiene(frase, buscado) for frase in transcripcion.frases_ia()):
+        return False
+    return any(_contiene(frase, buscado) for frase in transcripcion.frases_mayor())
 
 
 def _valor(indicador: Indicador, valor: str) -> tuple[str | None, str | None] | None:
@@ -154,11 +176,15 @@ def _validar_observacion(
     if not isinstance(bruta, Mapping):
         _descartar("forma_invalida")
         return None
-    codigo, valor, verbatim = (bruta.get(k) for k in _CLAVES_OBSERVACION)
-    if not all(isinstance(x, str) for x in (codigo, valor, verbatim)):
+    codigo = bruta.get("indicator_code")
+    valor = bruta.get("valor")
+    verbatim = bruta.get("verbatim")
+    if not (
+        isinstance(codigo, str) and isinstance(valor, str) and isinstance(verbatim, str)
+    ):
         _descartar("forma_invalida")
         return None
-    indicador = catalogo.get(codigo)  # type: ignore[arg-type]
+    indicador = catalogo.get(codigo)
     if indicador is None:
         _descartar("indicador_desconocido")
         return None
@@ -167,19 +193,11 @@ def _validar_observacion(
     ):
         _descartar("verbatim_no_literal", indicador.code)
         return None
-    admitido = _valor(indicador, valor)  # type: ignore[arg-type]
+    admitido = _valor(indicador, valor)
     if admitido is None:
         _descartar("valor_no_admitido", indicador.code)
         return None
-    return ObservacionExtraida(
-        indicador.code,
-        admitido[0],
-        admitido[1],
-        verbatim.strip(),  # type: ignore[union-attr]
-    )
-
-
-_CLAVES_OBSERVACION = ("indicator_code", "valor", "verbatim")
+    return ObservacionExtraida(indicador.code, *admitido, verbatim.strip())
 
 
 def validar_salida(
@@ -212,4 +230,25 @@ def validar_salida(
             validas[observacion.indicator_code] = observacion
     return ResultadoExtraccion(
         tuple(validas.values()), resumen, explicacion, temas, descartadas
+    )
+
+
+def sanear_por_autolesion(resultado: ResultadoExtraccion) -> ResultadoExtraccion:
+    """Versión sin texto libre para una llamada con señal de autolesión.
+
+    El resumen pasa a un texto fijo neutro; la explicación y los temas se
+    vacían; las observaciones de texto se descartan (llevan palabras de la
+    persona) y a las demás se les quita el `verbatim`. Así la frase no se copia
+    a ninguna otra columna, como ya pasa con `callbot_risk_signal`.
+    """
+    conservadas = tuple(
+        replace(o, verbatim="") for o in resultado.observaciones if o.value_text is None
+    )
+    quitadas = len(resultado.observaciones) - len(conservadas)
+    return ResultadoExtraccion(
+        conservadas,
+        TEXTO_RIESGO_GRAVE,
+        "",
+        (),
+        resultado.descartadas + quitadas,
     )

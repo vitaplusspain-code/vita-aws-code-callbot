@@ -5,8 +5,10 @@ import pytest
 
 from core.errores import SalidaExtractorInvalida
 from core.extraccion import (
+    TEXTO_RIESGO_GRAVE,
     Indicador,
     esquema_salida,
+    sanear_por_autolesion,
     validar_salida,
 )
 from core.transcripcion import Rol, Transcripcion, TurnoTranscripcion
@@ -224,3 +226,63 @@ def test_esquema_limita_los_codigos_al_catalogo() -> None:
     assert item["properties"]["indicator_code"]["enum"] == ["sueno", "animo_motivo"]
     assert set(esquema["required"]) == {"observaciones", "resumen"}
     assert set(item["required"]) == {"indicator_code", "valor", "verbatim"}
+
+
+def test_descarta_verbatim_demasiado_corto() -> None:
+    transcripcion = Transcripcion((TurnoTranscripcion(Rol.MAYOR, "Sí, regular."),))
+    salida = _salida(_obs("sueno", "regular", "regular"))
+
+    resultado = validar_salida(salida, CATALOGO, transcripcion)
+
+    assert resultado.observaciones == ()
+    assert resultado.descartadas == 1
+
+
+def test_acepta_verbatim_de_tres_palabras_cortas() -> None:
+    transcripcion = Transcripcion((TurnoTranscripcion(Rol.MAYOR, "No he podido."),))
+    salida = _salida(_obs("sueno", "mal", "no he podido"))
+
+    assert len(validar_salida(salida, CATALOGO, transcripcion).observaciones) == 1
+
+
+def test_acepta_verbatim_de_una_palabra_larga() -> None:
+    transcripcion = Transcripcion(
+        (TurnoTranscripcion(Rol.MAYOR, "Estoy desorientada."),)
+    )
+    salida = _salida(_obs("animo_motivo", "Desorientación", "desorientada"))
+
+    assert len(validar_salida(salida, CATALOGO, transcripcion).observaciones) == 1
+
+
+def test_descarta_verbatim_que_tambien_dijo_la_ia() -> None:
+    transcripcion = Transcripcion(
+        (
+            TurnoTranscripcion(Rol.IA, "Entonces ha dormido regular esta noche."),
+            TurnoTranscripcion(Rol.MAYOR, "Sí, he dormido regular esta noche."),
+        )
+    )
+    salida = _salida(_obs("sueno", "regular", "dormido regular esta noche"))
+
+    assert validar_salida(salida, CATALOGO, transcripcion).observaciones == ()
+
+
+def test_sanear_por_autolesion_deja_solo_texto_neutro() -> None:
+    salida = _salida(
+        _obs("sueno", "regular", "he dormido regular"),
+        _obs("animo_motivo", "Quiere morirse", "no viene nadie"),
+        resumen="Dice: quiero morirme de verdad",
+        explicacion="Repite quiero morirme",
+        temas_seguimiento=["quiero morirme"],
+    )
+    resultado = validar_salida(salida, CATALOGO, TRANSCRIPCION)
+
+    saneado = sanear_por_autolesion(resultado)
+
+    assert saneado.resumen == TEXTO_RIESGO_GRAVE
+    assert saneado.explicacion == ""
+    assert saneado.temas_seguimiento == ()
+    assert [o.indicator_code for o in saneado.observaciones] == ["sueno"]
+    assert saneado.observaciones[0].verbatim == ""
+    assert saneado.observaciones[0].value_text is None
+    assert saneado.descartadas == 1
+    assert "morir" not in repr(saneado) + saneado.resumen

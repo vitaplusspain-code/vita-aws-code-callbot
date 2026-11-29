@@ -70,6 +70,14 @@ class RepositorioExtraccion(Protocol):
         """Indicadores activos que la extracción sabe escribir."""
         ...
 
+    def ya_extraida(self, llamada: LlamadaExtraccion) -> bool:
+        """La llamada ya tiene la extracción `nova-v1` completa.
+
+        Es la ficha con `summary`, que se escribe la última: una escritura a
+        medias no cuenta y se reintenta.
+        """
+        ...
+
     def guardar_transcripcion(self, llamada: LlamadaExtraccion, clave: str) -> None:
         """Apunta dónde está la transcripción (`transcript_s3_key`)."""
         ...
@@ -87,5 +95,9 @@ class RepositorioExtraccion(Protocol):
         *,
         sin_frases: bool,
     ) -> None:
-        """Escribe observaciones y ficha; sin las frases si `sin_frases`."""
+        """Escribe observaciones y, la última, la ficha.
+
+        Con `sin_frases` (autolesión) además se quita el `verbatim`. El
+        resultado ya viene saneado por `sanear_por_autolesion`.
+        """
         ...

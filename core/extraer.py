@@ -10,7 +10,13 @@ import logging
 from dataclasses import dataclass
 from enum import StrEnum
 
-from core.extraccion import validar_salida
+from core.errores import SalidaExtractorInvalida
+from core.extraccion import (
+    Indicador,
+    ResultadoExtraccion,
+    sanear_por_autolesion,
+    validar_salida,
+)
 from core.puertos_extraccion import (
     ExtractorLLM,
     LectorTranscripcion,
@@ -18,6 +24,7 @@ from core.puertos_extraccion import (
 )
 from core.riesgo import TipoRiesgo
 from core.riesgo_transcripcion import senales_de_transcripcion
+from core.transcripcion import Transcripcion
 
 __all__ = ["EstadoExtraccion", "ResumenExtraccion", "ServicioExtraccion"]
 
@@ -25,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 # Marcador fácil de buscar en los logs mientras el escalado no esté conectado.
 MARCADOR_RIESGO = "RIESGO_EN_TRANSCRIPCION"
+# Veces que se pide la extracción si la salida del modelo no tiene forma.
+INTENTOS_SALIDA = 2
+# `JobStatus` viene de un fichero: al log solo van sus primeros caracteres.
+LONGITUD_ESTADO = 20
 
 
 class EstadoExtraccion(StrEnum):
@@ -34,6 +45,7 @@ class EstadoExtraccion(StrEnum):
     SIN_HABLA = "sin_habla"
     LLAMADA_DESCONOCIDA = "llamada_desconocida"
     ANALISIS_NO_COMPLETADO = "analisis_no_completado"
+    YA_EXTRAIDA = "ya_extraida"
 
 
 @dataclass(frozen=True)
@@ -70,7 +82,9 @@ class ServicioExtraccion:
         if not transcripcion.completada:
             logger.warning(
                 "extraccion_analisis_no_completado",
-                extra={"estado": transcripcion.estado_analisis},
+                extra={
+                    "estado": (transcripcion.estado_analisis or "")[:LONGITUD_ESTADO]
+                },
             )
             return ResumenExtraccion(EstadoExtraccion.ANALISIS_NO_COMPLETADO)
         self._repositorio.guardar_transcripcion(llamada, clave)
@@ -82,10 +96,13 @@ class ServicioExtraccion:
             logger.warning(MARCADOR_RIESGO, extra={"tipos": list(riesgos)})
         if not transcripcion.frases_mayor():
             return ResumenExtraccion(EstadoExtraccion.SIN_HABLA, riesgos=riesgos)
+        if self._repositorio.ya_extraida(llamada):
+            return ResumenExtraccion(EstadoExtraccion.YA_EXTRAIDA, riesgos=riesgos)
         catalogo = self._repositorio.catalogo()
-        salida = self._extractor.extraer(transcripcion, catalogo)
-        resultado = validar_salida(salida, catalogo, transcripcion)
+        resultado = self._extraer_y_validar(transcripcion, catalogo)
         sin_frases = any(s.kind is TipoRiesgo.SELF_HARM for s in senales)
+        if sin_frases:
+            resultado = sanear_por_autolesion(resultado)
         self._repositorio.guardar_extraccion(llamada, resultado, sin_frases=sin_frases)
         return ResumenExtraccion(
             EstadoExtraccion.EXTRAIDA,
@@ -93,3 +110,21 @@ class ServicioExtraccion:
             resultado.descartadas,
             riesgos,
         )
+
+    def _extraer_y_validar(
+        self, transcripcion: Transcripcion, catalogo: tuple[Indicador, ...]
+    ) -> ResultadoExtraccion:
+        """Pide la extracción; si la salida no tiene forma, lo intenta una vez más.
+
+        Dos salidas sin forma seguidas son un fallo permanente de esa llamada:
+        se relanza `SalidaExtractorInvalida` y el handler no reintenta.
+        """
+        for intento in range(INTENTOS_SALIDA):
+            salida = self._extractor.extraer(transcripcion, catalogo)
+            try:
+                return validar_salida(salida, catalogo, transcripcion)
+            except SalidaExtractorInvalida:
+                if intento == INTENTOS_SALIDA - 1:
+                    raise
+                logger.warning("extraccion_salida_invalida_reintento")
+        raise AssertionError("inalcanzable")  # pragma: no cover

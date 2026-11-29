@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from core.errores import ErrorExtractor, SalidaExtractorInvalida
+from core.extraccion import TEXTO_RIESGO_GRAVE
 from core.extraer import EstadoExtraccion, ServicioExtraccion
 from core.puertos_extraccion import (
     ExtractorLLM,
@@ -185,3 +186,97 @@ def test_analisis_no_completado_no_extrae_ni_escribe(
     assert repo.eventos == []
     assert extractor.llamadas == 0
     assert caplog.records[-1].estado == "FAILED"
+
+
+def test_ya_extraida_sale_sin_llamar_al_modelo_pero_conserva_el_riesgo() -> None:
+    extractor = ExtractorFalso()
+    servicio, repo = _fixture("transcripcion_riesgo.json", extractor)
+    repo.extraida = True
+
+    resumen = servicio.procesar("c-1", CLAVE)
+
+    assert resumen.estado is EstadoExtraccion.YA_EXTRAIDA
+    assert resumen.riesgos == ("chest_pain",)
+    assert extractor.llamadas == 0
+    assert "extraccion" not in repo.eventos
+
+
+def test_salida_sin_forma_se_reintenta_una_vez() -> None:
+    class _Dudoso(ExtractorFalso):
+        def extraer(self, transcripcion, catalogo):  # type: ignore[no-untyped-def]
+            self.llamadas += 1
+            return {"x": 1} if self.llamadas == 1 else {"observaciones": []}
+
+    extractor = _Dudoso()
+    servicio, repo = _fixture("transcripcion_normal.json", extractor)
+
+    resumen = servicio.procesar("c-1", CLAVE)
+
+    assert resumen.estado is EstadoExtraccion.EXTRAIDA
+    assert extractor.llamadas == 2
+
+
+def test_dos_salidas_sin_forma_son_un_fallo_permanente() -> None:
+    extractor = ExtractorFalso({"x": 1})
+    servicio, _ = _fixture("transcripcion_normal.json", extractor)
+
+    with pytest.raises(SalidaExtractorInvalida):
+        servicio.procesar("c-1", CLAVE)
+
+    assert extractor.llamadas == 2
+
+
+def test_con_autolesion_el_resultado_llega_saneado_al_repositorio() -> None:
+    transcripcion = parsear_contact_lens(
+        {
+            "Transcript": [
+                {"ParticipantId": "CUSTOMER", "Content": "Quiero morirme de verdad."},
+                {
+                    "ParticipantId": "CUSTOMER",
+                    "Content": "He dormido regular esta noche.",
+                },
+            ]
+        }
+    )
+    extractor = ExtractorFalso(
+        {
+            "observaciones": [
+                {
+                    "indicator_code": "sueno",
+                    "valor": "regular",
+                    "verbatim": "he dormido regular",
+                },
+                {
+                    "indicator_code": "animo_motivo",
+                    "valor": "quiere morirse",
+                    "verbatim": "quiero morirme de verdad",
+                },
+            ],
+            "resumen": "La persona dice: quiero morirme de verdad",
+            "explicacion": "quiero morirme",
+            "temas_seguimiento": ["quiero morirme"],
+        }
+    )
+    servicio, repo = _servicio(transcripcion, extractor)
+
+    servicio.procesar("c-1", CLAVE)
+
+    guardado = repo.resultado
+    assert guardado is not None
+    assert guardado.resumen == TEXTO_RIESGO_GRAVE
+    assert (guardado.explicacion, guardado.temas_seguimiento) == ("", ())
+    assert [o.indicator_code for o in guardado.observaciones] == ["sueno"]
+    assert guardado.observaciones[0].verbatim == ""
+    assert repo.sin_frases is True
+
+
+def test_el_estado_del_analisis_se_trunca_en_el_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    transcripcion = parsear_contact_lens({"JobStatus": "X" * 500, "Transcript": []})
+    servicio, _ = _servicio(transcripcion, ExtractorFalso())
+
+    servicio.procesar("c-1", CLAVE)
+
+    assert caplog.records[-1].estado == "X" * 20

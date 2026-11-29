@@ -13,7 +13,7 @@ import logging
 import re
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from adapters.aurora import (
     ESQUEMA_CALLBOT,
@@ -75,6 +75,12 @@ SQL_CATALOGO = (
     f"FROM {ESQUEMA_CALLBOT}.callbot_indicator i "
     f"WHERE i.active AND i.value_type IN ({_TIPOS_SQL}) ORDER BY i.code"
 )
+# La extracción está completa si la ficha tiene `summary` (se escribe la última).
+SQL_YA_EXTRAIDA = (
+    "SELECT EXISTS (SELECT 1 "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_checkin k "
+    "WHERE k.call_id = :call_id AND k.summary IS NOT NULL) AS ya"
+)
 SQL_TRANSCRIPCION = (
     f"UPDATE {ESQUEMA_CALLBOT}.callbot_call SET transcript_s3_key = :clave "
     f"WHERE id = :call_id AND connect_contact_id = :contacto_id "
@@ -123,6 +129,12 @@ class _FilaLlamada(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     call_id: str = Field(pattern=PATRON_UUID)
+
+
+class _FilaYa(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    ya: StrictBool
 
 
 class _FilaIndicador(BaseModel):
@@ -181,6 +193,13 @@ class AuroraExtraccion(ClienteDataApi):
             for f in filas
         )
 
+    def ya_extraida(self, llamada: LlamadaExtraccion) -> bool:
+        """Indica si la ficha de la llamada ya tiene el resumen de la extracción."""
+        filas = self._leer(SQL_YA_EXTRAIDA, [param_uuid("call_id", llamada.call_id)])
+        if len(filas) != 1:
+            raise DatosInvalidos(_MENSAJE_RESPUESTA)
+        return validar(_FilaYa, filas[0]).ya
+
     def guardar_transcripcion(self, llamada: LlamadaExtraccion, clave: str) -> None:
         """Guarda `transcript_s3_key` de la llamada."""
         parametros = [*_parametros(llamada), param_texto("clave", clave)]
@@ -207,22 +226,27 @@ class AuroraExtraccion(ClienteDataApi):
         *,
         sin_frases: bool,
     ) -> None:
-        """Escribe la ficha y las observaciones (sin la frase si `sin_frases`)."""
+        """Escribe las observaciones y, la última, la ficha.
+
+        La ficha con `summary` es la marca de «extracción completa» (ver
+        `ya_extraida`): si algo falla antes, el reintento repite todo sin
+        duplicar. Sin la frase si `sin_frases`.
+        """
         parametros = _parametros(llamada)
+        for observacion in resultado.observaciones:
+            self._guardar_observacion(parametros, observacion, sin_frases)
         explicacion = (
-            {"texto": resultado.explicacion} if resultado.explicacion else None
+            _param_json("explanation", {"texto": resultado.explicacion})
+            if resultado.explicacion
+            else {"name": "explanation", "value": {"isNull": True}}
         )
         ficha = [
             *parametros,
             param_texto("summary", resultado.resumen),
-            _param_json("explanation", explicacion)
-            if explicacion
-            else {"name": "explanation", "value": {"isNull": True}},
+            explicacion,
             _param_json("temas", list(resultado.temas_seguimiento)),
         ]
         self._exigir_filas(SQL_FICHA, ficha, _UNA_FILA)
-        for observacion in resultado.observaciones:
-            self._guardar_observacion(parametros, observacion, sin_frases)
 
     def _guardar_observacion(
         self,
