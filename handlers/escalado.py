@@ -15,7 +15,7 @@ from core.escalar import EscaladorDesactivado, ServicioEscalado
 from core.fin_llamada import Escalada, Escalador
 from handlers.config import lista_blanca_desde_entorno, llamadas_activas
 
-__all__ = ["EscaladorRoto", "construir_escalador"]
+__all__ = ["EscaladorRoto", "construir_escalador", "construir_servicio_escalado"]
 
 
 def construir_escalador(entorno: Mapping[str, str] | None = None) -> Escalador:
@@ -23,6 +23,11 @@ def construir_escalador(entorno: Mapping[str, str] | None = None) -> Escalador:
     entorno = os.environ if entorno is None else entorno
     if not llamadas_activas(entorno):
         return EscaladorDesactivado()
+    return construir_servicio_escalado(entorno)
+
+
+def construir_servicio_escalado(entorno: Mapping[str, str]) -> ServicioEscalado:
+    """Servicio real de escalado; lanza `ErrorConfiguracion` si falta algo."""
     return ServicioEscalado(
         repositorio=AuroraEscalado.desde_entorno(entorno),
         canal=ConnectAdapter.desde_entorno(entorno),
