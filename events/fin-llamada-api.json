@@ -1,0 +1,20 @@
+{
+  "version": "0",
+  "id": "00000000-0000-0000-0000-000000000002",
+  "detail-type": "Connect Customer Contact Event",
+  "source": "aws.connect",
+  "account": "000000000000",
+  "time": "2026-11-27T10:03:00Z",
+  "region": "eu-central-1",
+  "resources": [],
+  "detail": {
+    "eventType": "DISCONNECTED",
+    "contactId": "11111111-2222-3333-4444-555555555555",
+    "channel": "VOICE",
+    "instanceArn": "arn:aws:connect:eu-central-1:000000000000:instance/12345678-1234-1234-1234-123456789012",
+    "initiationMethod": "API",
+    "initiationTimestamp": "2026-11-27T10:00:00.000Z",
+    "connectedToSystemTimestamp": "2026-11-27T10:00:07.000Z",
+    "disconnectTimestamp": "2026-11-27T10:03:00.000Z"
+  }
+}

@@ -1,0 +1,19 @@
+# Se lanza desde esta carpeta: docker compose up --build
+# El nombre del proyecto va en minúsculas (Docker no admite mayúsculas).
+name: demo_vita
+services:
+  frontal:
+    build: .
+    container_name: frontal-demo
+    env_file: .env.local
+    ports:
+      # Solo desde este ordenador: la pantalla lanza llamadas reales.
+      - "127.0.0.1:8501:8501"
+    volumes:
+      # Solo la configuración de AWS, en solo lectura (antes, `aws sso login` en
+      # el host). Nada de `credentials` ni de otras cachés del host.
+      - ${USERPROFILE:-${HOME}}/.aws/config:/home/demo/.aws/config:ro
+      # La caché de tokens de SSO sí se escribe: al renovar el token (cada
+      # ~1 h), botocore guarda el nuevo aquí; en solo lectura fallaría con
+      # «Read-only file system».
+      - ${USERPROFILE:-${HOME}}/.aws/sso/cache:/home/demo/.aws/sso/cache
