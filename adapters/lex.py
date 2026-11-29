@@ -9,8 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from core.checkin import Turno
-from core.checkin_guion import TEXTOS, Trato
+from core.conversacion_comun import TEXTOS, Trato, Turno
 
 __all__ = [
     "CLAVE_CALL_ID",

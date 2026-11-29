@@ -5,7 +5,7 @@ entre turnos en los `sessionAttributes` de Lex (`dict[str, str]`).
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import date
 
 from pydantic import TypeAdapter, ValidationError
@@ -22,7 +22,13 @@ from core.checkin_guion import (
     Trato,
 )
 from core.comida import comio_poco, limpiar_comida, plato_claro
-from core.errores import EstadoInvalido, NombreInvalido, TratoInvalido
+from core.conversacion_comun import (
+    Observacion,
+    Turno,
+    trato_o_usted,
+    trato_valido,
+)
+from core.errores import EstadoInvalido, NombreInvalido
 from core.incidente import detalle_incidente, quitar_negaciones, senal_de_ayuda
 from core.interprete import LONGITUD_MAXIMA_TEXTO, Interprete
 from core.motivo import detalle_motivo
@@ -160,55 +166,11 @@ def hay_estado(atributos: Mapping[str, str]) -> bool:
     return any(clave.startswith(_PREFIJO_CLAVES) for clave in atributos)
 
 
-@dataclass(frozen=True)
-class Observacion:
-    """Dato a guardar; lleva lo que dijo la persona, que es dato de salud."""
-
-    indicator_code: str
-    value_code: str | None = field(repr=False)
-    value_text: str | None = field(repr=False)
-    verbatim: str = field(repr=False)
-
-
-@dataclass(frozen=True)
-class Turno:
-    """Resultado de un turno: qué decir, nuevo estado y qué guardar.
-
-    `senal_riesgo` con el turno sin terminar es una señal sin urgencia
-    (`needs_help`): se registra y la conversación sigue.
-    """
-
-    estado: EstadoCheckin
-    texto_a_decir: str = field(repr=False)
-    observaciones: tuple[Observacion, ...] = ()
-    senal_riesgo: SenalRiesgo | None = None
-
-    @property
-    def terminado(self) -> bool:
-        """Indica si la conversación acabó con este turno."""
-        return self.estado.terminado
-
-
 def _nombre_valido(nombre: str) -> str:
     try:
         return _NOMBRE.validate_python(nombre)
     except ValidationError:
         raise NombreInvalido("El nombre no es válido.") from None
-
-
-def _trato_valido(trato: Trato | str) -> Trato:
-    try:
-        return Trato(trato)
-    except ValueError:
-        raise TratoInvalido("El trato no es válido.") from None
-
-
-def trato_o_usted(trato: Trato | str) -> Trato:
-    """Trato válido o, si no lo es, usted."""
-    try:
-        return _trato_valido(trato)
-    except TratoInvalido:
-        return Trato.USTED
 
 
 def _nombre_o_nada(nombre: str) -> str | None:
@@ -229,7 +191,7 @@ def _como_texto(texto: object) -> str:
 
 def iniciar(nombre: str, trato: Trato) -> Turno:
     """Primer turno: saludo y primera pregunta."""
-    trato = _trato_valido(trato)
+    trato = trato_valido(trato)
     saludo = TEXTOS[trato].saludo.format(nombre=_nombre_valido(nombre))
     return Turno(
         estado=EstadoCheckin(GUION[0].paso),
@@ -462,7 +424,7 @@ def avanzar(
     if senal is not None:
         return _turno_riesgo(senal, _nombre_o_nada(nombre), trato_o_usted(trato))
     nombre = _nombre_valido(nombre)
-    trato = _trato_valido(trato)
+    trato = trato_valido(trato)
     if estado.terminado:
         return Turno(estado=estado, texto_a_decir="")
 

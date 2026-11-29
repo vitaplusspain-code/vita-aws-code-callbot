@@ -38,6 +38,7 @@ __all__ = [
     "ServicioConversacion",
     "hoy_madrid",
     "turno_de_cierre_error",
+    "turno_de_emergencia",
 ]
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ def turno_de_cierre_error(trato: Trato = Trato.USTED) -> Turno:
     )
 
 
-def _riesgo_o_cierre(texto: str, trato: Trato = Trato.USTED) -> Turno:
+def turno_de_emergencia(texto: str, trato: Trato = Trato.USTED) -> Turno:
     """Urgencia sin nombre si el texto la tiene; si no, cierre de error."""
     return turno_de_riesgo_sin_estado(texto, trato) or turno_de_cierre_error(trato)
 
@@ -136,11 +137,11 @@ class ServicioConversacion:
         texto: str,
     ) -> Turno:
         if datos is None:
-            return _riesgo_o_cierre(texto)
+            return turno_de_emergencia(texto)
         trato = trato_o_usted(datos.trato)
         if datos.proposito != PROPOSITO_CHECKIN or hay_estado_protocolo(atributos):
             # Otro propósito, o estado de un protocolo en un check-in: se rechaza.
-            return _riesgo_o_cierre(texto, trato)
+            return turno_de_emergencia(texto, trato)
         try:
             if not hay_estado(atributos):
                 return self._primer_turno(datos, texto, trato)
@@ -150,7 +151,7 @@ class ServicioConversacion:
             )
         except Exception as error:  # nunca se pierde la urgencia ni el trato
             logger.warning("turno_fallido: %s", type(error).__name__)
-            return _riesgo_o_cierre(texto, trato)
+            return turno_de_emergencia(texto, trato)
 
     def _primer_turno(
         self, datos: DatosConversacion, texto: str, trato: Trato

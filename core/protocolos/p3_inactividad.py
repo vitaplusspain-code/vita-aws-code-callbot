@@ -5,7 +5,7 @@ memoria: la ayuda y el movimiento tienen un nodo distinto según haya dicho que
 está bien o mal.
 """
 
-from core.checkin_guion import TipoRespuesta
+from core.conversacion_comun import TipoRespuesta
 from core.protocolos.construccion import (
     AVISO_FAMILIA_LLAMA,
     AVISO_URGENTE,

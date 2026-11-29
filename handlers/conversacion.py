@@ -11,20 +11,19 @@ import copy
 import functools
 import os
 import traceback
-from typing import Any
+from typing import Any, cast
 
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.logging import utils as logging_utils
 
 from adapters.conversacion_en_memoria import ContextoEnMemoria, RegistroSinPersistencia
 from adapters.lex import construir_respuesta, parsear_evento
-from core.checkin import EstadoCheckin, Turno, turno_de_riesgo_sin_estado
-from core.checkin_guion import TEXTOS, Trato
-from core.conversar import ServicioConversacion, turno_de_cierre_error
+from core.conversacion_comun import TEXTOS, Trato, Turno
+from core.conversar import ServicioConversacion, turno_de_emergencia
 from core.errores import ErrorConfiguracion
 from core.fin_llamada import Escalador
 from core.interprete import InterpreteReglas
-from core.protocolos.motor import TurnoProtocolo
+from core.protocolos.motor import EstadoProtocolo, TurnoProtocolo
 from handlers.config import aurora_configurada
 from handlers.escalado import EscaladorRoto, construir_escalador
 
@@ -95,8 +94,12 @@ def limpiar_cache() -> None:
 def _registrar_turno(turno: Turno, session_id: str) -> None:
     riesgo = turno.senal_riesgo
     estado = turno.estado
-    # El check-in tiene `paso`; el protocolo, `nodo` (ids fijos del guion).
-    paso = estado.paso.value if isinstance(estado, EstadoCheckin) else estado.nodo
+    # El protocolo tiene `nodo`; la conversación diaria, `paso` (ids fijos del
+    # guion). No se importa `EstadoCheckin` para no depender de P7.
+    if isinstance(estado, EstadoProtocolo):
+        paso = estado.nodo
+    else:
+        paso = cast(Any, estado).paso.value
     salida = turno.salida if isinstance(turno, TurnoProtocolo) else None
     logger.info(
         "turno",
@@ -172,10 +175,8 @@ def _emergencia(evento: object) -> dict[str, Any]:
         entrada = parsear_evento(evento)
         # Límite conocido: aquí no hay contexto, así que el trato es siempre usted
         # (ver `no_subir/proyecto/afinado-post-mvp.md`).
-        turno = turno_de_riesgo_sin_estado(entrada.texto, Trato.USTED)
-        return construir_respuesta(
-            turno or turno_de_cierre_error(Trato.USTED), entrada.atributos
-        )
+        turno = turno_de_emergencia(entrada.texto, Trato.USTED)
+        return construir_respuesta(turno, entrada.atributos)
     except Exception:  # último recurso: respuesta fija
         return copy.deepcopy(_CLOSE_FIJO)
 

@@ -5,7 +5,7 @@ familia; `fall_cannot_get_up`, `fall_unwell` y `no_response` avisan con
 urgencia (las dos últimas piden validación humana y emergencias si procede).
 """
 
-from core.checkin_guion import TipoRespuesta
+from core.conversacion_comun import TipoRespuesta
 from core.protocolos.construccion import (
     AVISO_FAMILIA_LLAMA,
     AVISO_URGENTE,

@@ -15,8 +15,7 @@ tiempo de Lambda no se escala aquí por el mismo motivo.
 import logging
 from collections.abc import Mapping
 
-from core.checkin import trato_o_usted
-from core.checkin_guion import TEXTOS
+from core.conversacion_comun import TEXTOS, trato_o_usted
 from core.fin_llamada import Escalada, Escalador, NivelEscalado, Resultado
 from core.interprete import InterpreteDeTipo
 from core.protocolos.catalogo import PROTOCOLOS
