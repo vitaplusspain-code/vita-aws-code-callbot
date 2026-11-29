@@ -14,13 +14,12 @@ import unicodedata
 
 from core.checkin import trato_o_usted
 from core.checkin_guion import Trato
-from core.tipos import PATRON_UUID
+from core.tipos import es_uuid
 
 __all__ = ["datos_de_sesion"]
 
 _MAX_NOMBRE = 40
 _MAX_TEXTO = 200
-_UUID = re.compile(PATRON_UUID)
 # Caracteres que podrían abrir etiquetas, variables o títulos dentro del prompt.
 _PELIGROSOS = re.compile(r"[{}<>`#\[\]|]+")
 
@@ -61,7 +60,7 @@ def datos_de_sesion(
         "rutinas": _limpiar(rutinas, _MAX_TEXTO),
     }
     if contacto is not None:
-        if not _UUID.fullmatch(contacto):
+        if not es_uuid(contacto):
             raise ValueError("El contacto debe ser un UUID.")
         datos["contacto"] = contacto.lower()
     return datos

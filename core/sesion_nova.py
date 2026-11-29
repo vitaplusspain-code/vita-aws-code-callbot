@@ -7,8 +7,7 @@ tipo del fallo, nunca datos personales, y devuelven un resultado cerrado.
 """
 
 import logging
-import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -16,7 +15,7 @@ from typing import Protocol
 from core.checkin_guion import Trato
 from core.datos_sesion import datos_de_sesion
 from core.escalar import ResultadoEscalado
-from core.tipos import PATRON_UUID
+from core.tipos import es_uuid
 
 __all__ = [
     "MOTIVO_EMERGENCIA",
@@ -32,7 +31,8 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-_UUID = re.compile(PATRON_UUID)
+# Margen mínimo (ms) para empezar otra llamada: Connect corta la Lambda a los 8 s.
+MARGEN_MS = 1500
 # Motivo con el que la herramienta «emergencia» escala (E1, urgente).
 MOTIVO_EMERGENCIA = "riesgo"
 
@@ -95,11 +95,6 @@ class AvisadorCheckin(Protocol):
         """Escala el check-in al familiar (E1)."""
 
 
-def es_uuid(valor: object) -> bool:
-    """Indica si el valor es un UUID en formato canónico."""
-    return isinstance(valor, str) and _UUID.fullmatch(valor) is not None
-
-
 class ServicioDatosSesion:
     """Prepara la sesión del asistente con los datos de la persona."""
 
@@ -108,17 +103,27 @@ class ServicioDatosSesion:
         self._repositorio = repositorio
         self._sesion = sesion
 
-    def preparar(self, contacto_id: object) -> ResultadoSesion:
-        """Marca la llamada como contestada y escribe los datos en la sesión."""
+    def preparar(
+        self,
+        contacto_id: object,
+        restante_ms: Callable[[], int] | None = None,
+    ) -> ResultadoSesion:
+        """Marca la llamada como contestada y escribe los datos en la sesión.
+
+        Con `restante_ms` (milisegundos que quedan a la Lambda) no empieza otra
+        llamada si quedan menos de `MARGEN_MS`: devuelve `error`.
+        """
         if not es_uuid(contacto_id):
             logger.warning("nova_sesion_contacto_invalido")
             return ResultadoSesion.SIN_LLAMADA
         contacto = str(contacto_id).lower()
         try:
+            self._hay_tiempo(restante_ms)
             llamada = self._repositorio.llamada_en_curso(contacto)
             if llamada is None:
                 logger.warning("nova_sesion_sin_llamada")
                 return ResultadoSesion.SIN_LLAMADA
+            self._hay_tiempo(restante_ms)
             self._repositorio.marcar_contestada(llamada.call_id, contacto)
             datos = datos_de_sesion(
                 nombre=llamada.nombre,
@@ -127,11 +132,18 @@ class ServicioDatosSesion:
                 rutinas=llamada.rutinas,
                 contacto=contacto,
             )
+            self._hay_tiempo(restante_ms)
             self._sesion.actualizar_datos(contacto, datos)
         except Exception as error:  # nunca lanza hacia Connect
             logger.error("nova_sesion_fallida", extra={"tipo": type(error).__name__})
             return ResultadoSesion.ERROR
         return ResultadoSesion.OK
+
+    @staticmethod
+    def _hay_tiempo(restante_ms: Callable[[], int] | None) -> None:
+        """Lanza `TimeoutError` si no queda margen para otra llamada."""
+        if restante_ms is not None and restante_ms() < MARGEN_MS:
+            raise TimeoutError("Sin tiempo para otra llamada.")
 
 
 # Resultados en los que el familiar ya ha sido avisado (ahora o antes).
@@ -148,7 +160,7 @@ _AVISADO = frozenset(
 class ServicioHerramientas:
     """Escala un check-in en curso a petición del flujo o del modelo."""
 
-    def __init__(self, repositorio: RepositorioNova, avisador: AvisadorCheckin):
+    def __init__(self, repositorio: RepositorioNova, avisador: AvisadorCheckin) -> None:
         """Recibe los puertos."""
         self._repositorio = repositorio
         self._avisador = avisador

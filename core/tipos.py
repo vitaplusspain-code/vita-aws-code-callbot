@@ -1,5 +1,6 @@
 """Tipos compartidos del dominio."""
 
+import re
 import unicodedata
 from enum import StrEnum
 from typing import Annotated
@@ -69,3 +70,11 @@ class Caso(StrEnum):
     MEDICACION_7_DIAS = "medicacion_7_dias"
     SIN_ACTIVIDAD_HOY = "sin_actividad_hoy"
     SUENO_IRREGULAR = "sueno_irregular"
+
+
+_UUID = re.compile(PATRON_UUID)
+
+
+def es_uuid(valor: object) -> bool:
+    """Indica si el valor es un UUID en formato canónico (8-4-4-4-12)."""
+    return isinstance(valor, str) and _UUID.fullmatch(valor) is not None

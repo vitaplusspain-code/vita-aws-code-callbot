@@ -151,9 +151,9 @@ system: |
 
   Nombre: {{$.Custom.nombre}}
   Trato: {{$.Custom.trato}}
+  Contacto: {{$.Custom.contacto}}
   Gustos: {{$.Custom.gustos}}
   Rutinas: {{$.Custom.rutinas}}
-  Contacto: {{$.Custom.contacto}}
 
 messages:
   - role: user

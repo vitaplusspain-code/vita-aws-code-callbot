@@ -57,6 +57,14 @@ def test_las_secciones_estan_en_el_orden_de_aws(system: str) -> None:
     assert posiciones == sorted(posiciones)
 
 
+def test_contacto_va_antes_de_los_campos_libres(system: str) -> None:
+    datos = system.split("DATOS DE LA PERSONA", 1)[1]
+    posicion = {v: datos.index("{{" + v + "}}") for v in variables_de(datos)}
+    assert posicion["$.Custom.contacto"] < posicion["$.Custom.gustos"]
+    assert posicion["$.Custom.gustos"] < posicion["$.Custom.rutinas"]
+    assert posicion["$.Custom.rutinas"] == max(posicion.values())
+
+
 def test_los_datos_de_la_persona_van_al_final(system: str) -> None:
     resto = system.split("DATOS DE LA PERSONA", 1)[1]
     assert variables_de(resto) == {

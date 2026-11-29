@@ -13,8 +13,8 @@ from core.sesion_nova import (
     ResultadoSesion,
     ServicioDatosSesion,
     ServicioHerramientas,
-    es_uuid,
 )
+from core.tipos import es_uuid
 from tests.dobles_nova import (
     CALL_ID,
     CONTACTO,
@@ -209,3 +209,31 @@ def test_escalar_fallo_es_error_sin_datos(origen: str, caplog: Any) -> None:
     with caplog.at_level(logging.ERROR):
         assert servicio.escalar(CONTACTO, "ayuda") is ResultadoHerramienta.ERROR
     assert "Carmen" not in caplog.text
+
+
+def test_sin_tiempo_suficiente_no_hace_la_siguiente_llamada() -> None:
+    repo, sesion = RepositorioNovaFalso(), SesionFalsa()
+    restantes = iter([8000, 6000, 1000])  # tras marcar contestada quedan 1 s
+    servicio = ServicioDatosSesion(repo, sesion)
+
+    resultado = servicio.preparar(CONTACTO, lambda: next(restantes))
+
+    assert resultado is ResultadoSesion.ERROR
+    assert repo.orden == ["llamada_en_curso", "marcar_contestada"]
+    assert sesion.escritas == []
+
+
+def test_sin_tiempo_para_la_primera_llamada_no_toca_nada() -> None:
+    repo, sesion = RepositorioNovaFalso(), SesionFalsa()
+
+    resultado = ServicioDatosSesion(repo, sesion).preparar(CONTACTO, lambda: 1499)
+
+    assert resultado is ResultadoSesion.ERROR
+    assert repo.orden == [] and sesion.escritas == []
+
+
+def test_con_tiempo_de_sobra_sigue_igual() -> None:
+    servicio, _, sesion = _sesion()
+
+    assert servicio.preparar(CONTACTO, lambda: 8000) is ResultadoSesion.OK
+    assert len(sesion.escritas) == 1

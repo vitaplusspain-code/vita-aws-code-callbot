@@ -9,13 +9,15 @@ actualizar. En los logs no va nunca un nombre ni un identificador.
 esquema: van siempre vacías.
 """
 
-import re
-from typing import Any
+from typing import Any, Self
 
+import boto3
+from botocore.config import Config
 from pydantic import BaseModel, ConfigDict, StrictStr
 
 from adapters.aurora import (
     ESQUEMA_CALLBOT,
+    REGION_AURORA,
     ClienteDataApi,
     param_texto,
     param_uuid,
@@ -25,11 +27,17 @@ from core.checkin_guion import Trato
 from core.errores import DatosInvalidos
 from core.puertos_checkin import PROPOSITO_CHECKIN
 from core.sesion_nova import LlamadaNova
-from core.tipos import PATRON_UUID, NombrePersona, Uuid
+from core.tipos import NombrePersona, Uuid, es_uuid
 
-__all__ = ["AuroraNova"]
+__all__ = ["CONFIG_AURORA_NOVA", "AuroraNova"]
 
-_UUID = re.compile(PATRON_UUID)
+# Connect corta la Lambda a los 8 s: timeouts cortos y sin reintentos.
+CONFIG_AURORA_NOVA = Config(
+    region_name=REGION_AURORA,
+    connect_timeout=1,
+    read_timeout=3,
+    retries={"total_max_attempts": 1, "mode": "standard"},
+)
 _MENSAJE_RESPUESTA = "Respuesta inesperada de la base de datos."
 _MENSAJE_CONTACTO = "El identificador de contacto no es válido."
 _MENSAJE_ESCRITURA = "No se pudo marcar la llamada como contestada."
@@ -80,7 +88,7 @@ class _FilaCallId(BaseModel):
 
 def _contacto(contacto_id: str) -> list[dict[str, Any]]:
     """Parámetro del contacto, o `DatosInvalidos` si no es un UUID."""
-    if not _UUID.fullmatch(contacto_id):
+    if not es_uuid(contacto_id):
         raise DatosInvalidos(_MENSAJE_CONTACTO)
     return [param_texto("contacto_id", contacto_id.lower())]
 
@@ -94,6 +102,12 @@ def _una_fila(filas: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 class AuroraNova(ClienteDataApi):
     """Lecturas y marca de `answered_at` de las Lambdas de Nova."""
+
+    @classmethod
+    def crear(cls, cluster_arn: str, secret_arn: str, database: str) -> Self:
+        """Crea el adaptador con un cliente de `rds-data` de timeouts cortos."""
+        cliente = boto3.client("rds-data", config=CONFIG_AURORA_NOVA)
+        return cls(cliente, cluster_arn, secret_arn, database)
 
     def llamada_en_curso(self, contacto_id: str) -> LlamadaNova | None:
         """Check-in en curso de ese contacto con los datos de la persona."""

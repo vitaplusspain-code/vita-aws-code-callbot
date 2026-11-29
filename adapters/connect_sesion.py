@@ -12,16 +12,24 @@ from collections.abc import Mapping
 from typing import Any, Self
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from adapters.connect import CODIGOS_AWS_CONOCIDOS, CONFIG_CONNECT
+from adapters.connect import CODIGOS_AWS_CONOCIDOS, REGION_CONNECT
 from core.errores import ErrorConfiguracion, ErrorConnect
 
-__all__ = ["NAMESPACE", "VALOR_VACIO", "SesionConnect"]
+__all__ = ["CONFIG_SESION_NOVA", "NAMESPACE", "VALOR_VACIO", "SesionConnect"]
 
 logger = logging.getLogger(__name__)
 
 _VAR_INSTANCE = "CONNECT_INSTANCE_ID"
+# Connect corta la Lambda a los 8 s: timeouts cortos y sin reintentos.
+CONFIG_SESION_NOVA = Config(
+    region_name=REGION_CONNECT,
+    connect_timeout=1,
+    read_timeout=2,
+    retries={"total_max_attempts": 1, "mode": "standard"},
+)
 _UUID_MINUSCULAS = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _ARN_SESION = re.compile(
     r"arn:aws[a-z-]*:wisdom:[a-z0-9-]+:\d{12}:session/"
@@ -64,8 +72,8 @@ class SesionConnect:
         if not instancia:
             raise ErrorConfiguracion(f"Falta la variable {_VAR_INSTANCE}.")
         return cls(
-            boto3.client("connect", config=CONFIG_CONNECT),
-            boto3.client("qconnect", config=CONFIG_CONNECT),
+            boto3.client("connect", config=CONFIG_SESION_NOVA),
+            boto3.client("qconnect", config=CONFIG_SESION_NOVA),
             instancia,
         )
 
