@@ -57,6 +57,14 @@ def test_las_secciones_estan_en_el_orden_de_aws(system: str) -> None:
     assert posiciones == sorted(posiciones)
 
 
+def test_contacto_va_antes_de_los_campos_libres(system: str) -> None:
+    datos = system.split("DATOS DE LA PERSONA", 1)[1]
+    posicion = {v: datos.index("{{" + v + "}}") for v in variables_de(datos)}
+    assert posicion["$.Custom.contacto"] < posicion["$.Custom.gustos"]
+    assert posicion["$.Custom.gustos"] < posicion["$.Custom.rutinas"]
+    assert posicion["$.Custom.rutinas"] == max(posicion.values())
+
+
 def test_los_datos_de_la_persona_van_al_final(system: str) -> None:
     resto = system.split("DATOS DE LA PERSONA", 1)[1]
     assert variables_de(resto) == {
@@ -64,6 +72,7 @@ def test_los_datos_de_la_persona_van_al_final(system: str) -> None:
         "$.Custom.trato",
         "$.Custom.gustos",
         "$.Custom.rutinas",
+        "$.Custom.contacto",
     }
     assert "{{" not in system.split("DATOS DE LA PERSONA", 1)[0]
 
@@ -73,7 +82,7 @@ def test_los_datos_de_la_persona_van_al_final(system: str) -> None:
     [
         "112",
         "024",
-        "escalar(motivo)",
+        "escalar(motivo, llamada)",
         "emergencia()",
         "- riesgo:",
         "- ayuda:",
@@ -108,20 +117,26 @@ def test_contiene_las_prohibiciones(system: str, fragmento: str) -> None:
 
 
 def test_emergencia_pide_actuar_sin_despedidas(system: str) -> None:
-    seccion = system.split("emergencia():", 1)[1].split("escalar(motivo):", 1)[0]
+    seccion = system.split("emergencia():", 1)[1].split("escalar(motivo, llamada):", 1)[
+        0
+    ]
     assert "EN CUANTO" in seccion
     assert "la conversación termina" in seccion
     assert "no te despidas" in seccion
 
 
 def test_escalar_no_corta_la_conversacion(system: str) -> None:
-    seccion = system.split("escalar(motivo):", 1)[1].split("DATOS DE LA PERSONA")[0]
+    seccion = system.split("escalar(motivo, llamada):", 1)[1].split(
+        "DATOS DE LA PERSONA"
+    )[0]
     assert "No corta la conversación" in seccion
     assert "sigue" in seccion
 
 
 def test_la_soledad_no_es_motivo_de_escalado(system: str) -> None:
-    seccion = system.split("escalar(motivo):", 1)[1].split("DATOS DE LA PERSONA")[0]
+    seccion = system.split("escalar(motivo, llamada):", 1)[1].split(
+        "DATOS DE LA PERSONA"
+    )[0]
     motivos = seccion.split("tal cual:", 1)[1].split("Sentirse sola", 1)[0]
     assert not re.search(r"\bsol[ao]s?\b|soledad|triste", motivos, re.IGNORECASE)
     assert not re.search(r"visit|compañía|aburr", motivos, re.IGNORECASE)
@@ -268,8 +283,11 @@ def test_nombre_obligatorio(nombre: str) -> None:
         datos_de_sesion(nombre=nombre, trato=Trato.USTED)
 
 
-def test_siempre_las_cuatro_claves_y_coinciden_con_el_prompt(system: str) -> None:
-    datos = datos_de_sesion(nombre="Eva", trato=Trato.TU)
+CONTACTO = "5f0a9c2e-7777-4888-9999-aaaabbbbcccc"
+
+
+def test_siempre_las_cinco_claves_y_coinciden_con_el_prompt(system: str) -> None:
+    datos = datos_de_sesion(nombre="Eva", trato=Trato.TU, contacto=CONTACTO)
     assert {f"$.Custom.{clave}" for clave in datos} == variables_de(system)
 
 

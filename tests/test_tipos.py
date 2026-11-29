@@ -107,3 +107,19 @@ def test_regla_de_100_caracteres_se_acepta() -> None:
 def test_nombre_rechaza_digitos(nombre: str) -> None:
     with pytest.raises(ValidationError):
         NOMBRE.validate_python(nombre)
+
+
+@pytest.mark.parametrize(
+    "valor",
+    ["5f0a9c2e-7777-4888-9999-aaaabbbbcccc", "5F0A9C2E-7777-4888-9999-AAAABBBBCCCC"],
+)
+def test_es_uuid_acepta_canonicos(valor: str) -> None:
+    assert tipos.es_uuid(valor)
+
+
+@pytest.mark.parametrize(
+    "valor",
+    [None, 5, "", "x", "5f0a9c2e-7777-4888-9999-aaaabbbbcccc0", ["a"], "{5f0a9c2e}"],
+)
+def test_es_uuid_rechaza_lo_demas(valor: object) -> None:
+    assert not tipos.es_uuid(valor)
