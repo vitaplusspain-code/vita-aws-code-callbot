@@ -8,7 +8,7 @@ familia). Pendiente de J1 y J2 (datos de la alerta) para distinguir una salida
 prevista de una inesperada.
 """
 
-from core.checkin_guion import TipoRespuesta
+from core.conversacion_comun import TipoRespuesta
 from core.protocolos.construccion import (
     AVISO_URGENTE,
     AVISO_URGENTE_MAL,

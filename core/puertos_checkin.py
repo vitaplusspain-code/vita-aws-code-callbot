@@ -3,8 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-from core.checkin import Turno
-from core.checkin_guion import Trato
+from core.conversacion_comun import Trato, Turno
 
 __all__ = [
     "PROPOSITO_CHECKIN",

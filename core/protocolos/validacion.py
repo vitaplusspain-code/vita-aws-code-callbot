@@ -1,6 +1,6 @@
 """Validación del árbol de un protocolo; se ejecuta al importarlo."""
 
-from core.checkin_guion import TipoRespuesta
+from core.conversacion_comun import TipoRespuesta
 from core.errores import ProtocoloInvalido
 from core.protocolos.modelo import Escalado, Nodo, Protocolo, Salida
 from core.riesgo import TipoRiesgo
