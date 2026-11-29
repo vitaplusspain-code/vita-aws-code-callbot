@@ -7,7 +7,6 @@ import handlers.datos_sesion_nova as sesion_mod
 import handlers.herramientas_nova as tools_mod
 from core.errores import ErrorConfiguracion, ErrorConnect
 from core.escalar import ResultadoEscalado
-from handlers.datos_sesion_nova import contacto_de_evento, instancia_de_arn
 from handlers.herramientas_nova import Solicitud, solicitud_de_evento
 from tests.dobles_nova import (
     CALL_ID,
@@ -27,6 +26,10 @@ class Contexto:
     memory_limit_in_mb = 128
     invoked_function_arn = "arn:aws:lambda:eu-central-1:000000000000:function:f"
     aws_request_id = "req-1"
+    restante_ms = 8000
+
+    def get_remaining_time_in_millis(self) -> int:
+        return self.restante_ms
 
 
 def _flujo(accion: str | None = None, contacto: str = CONTACTO, arn: str = ARN) -> Any:
@@ -70,23 +73,6 @@ def herramientas(
     )
     monkeypatch.setattr(tools_mod, "construir_servicio_escalado", lambda _: avisador)
     return repo, avisador
-
-
-def test_instancia_de_arn() -> None:
-    assert instancia_de_arn(ARN) == INSTANCIA
-    assert instancia_de_arn(ARN + "/contact/x") == INSTANCIA
-    for malo in (None, 3, "", "arn:sin-instancia", "x/instance/y", "arn:a:instance/"):
-        assert instancia_de_arn(malo) is None
-
-
-def test_contacto_de_evento() -> None:
-    assert contacto_de_evento(_flujo()) == (INSTANCIA, CONTACTO)
-    for malo in (None, {}, {"Details": 1}, {"Details": {"ContactData": []}}):
-        assert contacto_de_evento(malo) == (None, None)
-    assert contacto_de_evento({"Details": {"ContactData": {"ContactId": 5}}}) == (
-        None,
-        None,
-    )
 
 
 def test_datos_sesion_ok(sesion: tuple[RepositorioNovaFalso, SesionFalsa]) -> None:
@@ -167,7 +153,10 @@ def test_solicitud_del_flujo() -> None:
     ],
 )
 def test_solicitud_no_reconocida(evento: Any) -> None:
-    assert solicitud_de_evento(evento) is None
+    solicitud = solicitud_de_evento(evento)
+
+    assert solicitud.reconocida is False
+    assert solicitud.desde_flujo is (isinstance(evento, dict) and "Details" in evento)
 
 
 @pytest.mark.parametrize(
@@ -306,3 +295,89 @@ def test_sin_configuracion_devuelve_error_sin_lanzar(
     assert tools_mod.handler({"motivo": "ayuda", "llamada": CONTACTO}, Contexto()) == (
         "error"
     )
+
+
+def _sin_arn() -> Any:
+    evento = _flujo("emergencia")
+    del evento["Details"]["ContactData"]["InstanceARN"]
+    return evento
+
+
+@pytest.mark.parametrize(
+    "evento",
+    [_sin_arn(), _flujo("emergencia", arn="arn:aws:connect:malformado")],
+    ids=["arn_ausente", "arn_malformado"],
+)
+def test_emergencia_sin_instancia_valida_no_escala(
+    herramientas: tuple[RepositorioNovaFalso, AvisadorFalso], evento: Any
+) -> None:
+    assert tools_mod.handler(evento, Contexto()) == {"resultado": "no_aplica"}
+    assert herramientas[1].peticiones == []
+
+
+def test_emergencia_con_variable_de_instancia_vacia_es_error(
+    herramientas: tuple[RepositorioNovaFalso, AvisadorFalso],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CONNECT_INSTANCE_ID", " ")
+
+    assert tools_mod.handler(_flujo("emergencia"), Contexto()) == {"resultado": "error"}
+    assert herramientas[1].peticiones == []
+
+
+def test_mcp_sin_arn_sigue_permitido_aunque_no_haya_variable(
+    herramientas: tuple[RepositorioNovaFalso, AvisadorFalso],
+) -> None:
+    assert (
+        tools_mod.handler({"motivo": "ayuda", "llamada": CONTACTO}, Contexto())
+        == "avisado"
+    )
+
+
+def test_evento_de_flujo_ilegible_responde_con_dict(
+    herramientas: tuple[RepositorioNovaFalso, AvisadorFalso],
+) -> None:
+    assert tools_mod.handler({"Details": "raro"}, Contexto()) == {
+        "resultado": "no_aplica"
+    }
+
+
+@pytest.mark.parametrize(
+    "evento",
+    [_sin_arn(), _flujo(arn="arn:aws:connect:malformado")],
+    ids=["arn_ausente", "arn_malformado"],
+)
+def test_datos_sesion_sin_instancia_valida_es_sin_llamada(
+    sesion: tuple[RepositorioNovaFalso, SesionFalsa], evento: Any
+) -> None:
+    assert sesion_mod.handler(evento, Contexto()) == {"resultado": "sin_llamada"}
+    assert sesion[0].orden == [] and sesion[1].escritas == []
+
+
+def test_datos_sesion_con_variable_de_instancia_vacia_es_error(
+    sesion: tuple[RepositorioNovaFalso, SesionFalsa],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CONNECT_INSTANCE_ID", "")
+
+    assert sesion_mod.handler(_flujo(), Contexto()) == {"resultado": "error"}
+    assert sesion[0].orden == []
+
+
+def test_datos_sesion_respeta_el_tiempo_que_queda(
+    sesion: tuple[RepositorioNovaFalso, SesionFalsa],
+) -> None:
+    contexto = Contexto()
+    contexto.restante_ms = 1000
+
+    assert sesion_mod.handler(_flujo(), contexto) == {"resultado": "error"}
+    assert sesion[0].orden == [] and sesion[1].escritas == []
+
+
+def test_datos_sesion_sin_metodo_de_tiempo_no_limita(
+    sesion: tuple[RepositorioNovaFalso, SesionFalsa],
+) -> None:
+    class SinTiempo(Contexto):
+        get_remaining_time_in_millis = None  # type: ignore[assignment]
+
+    assert sesion_mod.handler(_flujo(), SinTiempo()) == {"resultado": "ok"}

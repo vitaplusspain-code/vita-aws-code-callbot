@@ -29,8 +29,8 @@ from core.sesion_nova import (
     ServicioHerramientas,
 )
 from handlers.config import llamadas_activas
-from handlers.datos_sesion_nova import contacto_de_evento
 from handlers.escalado import construir_servicio_escalado
+from handlers.evento_connect import contacto_de_evento, instancia_permitida
 
 __all__ = ["Solicitud", "handler", "limpiar_cache", "solicitud_de_evento"]
 
@@ -39,7 +39,6 @@ logging_utils.copy_config_to_registered_loggers(
     source_logger=logger, include={"core", "adapters"}
 )
 
-_VAR_INSTANCIA = "CONNECT_INSTANCE_ID"
 ACCION_EMERGENCIA = "emergencia"
 _CLAVES_ARGUMENTOS = ("arguments", "input", "params")
 
@@ -52,6 +51,7 @@ class Solicitud:
     contacto: object
     motivo: object
     instancia: str | None = None
+    reconocida: bool = True
 
 
 def _argumentos_mcp(event: dict[str, object]) -> dict[str, object] | None:
@@ -63,8 +63,8 @@ def _argumentos_mcp(event: dict[str, object]) -> dict[str, object] | None:
     return None
 
 
-def solicitud_de_evento(event: object) -> Solicitud | None:
-    """Interpreta el evento; `None` si no se reconoce ninguna de las formas.
+def solicitud_de_evento(event: object) -> Solicitud:
+    """Interpreta el evento; `reconocida` es falso si no encaja en ninguna forma.
 
     Es el único sitio que conoce la forma del evento. La del flujo de Connect
     es la estándar (`Details.Parameters`, `Details.ContactData`). La del Gateway
@@ -72,18 +72,18 @@ def solicitud_de_evento(event: object) -> Solicitud | None:
     `arguments`/`input`/`params`. Ajustar aquí cuando se pruebe.
     """
     if not isinstance(event, dict):
-        return None
+        return Solicitud(False, None, None, reconocida=False)
     detalle = event.get("Details")
-    if isinstance(detalle, dict):
-        parametros = detalle.get("Parameters")
+    if "Details" in event:
+        parametros = detalle.get("Parameters") if isinstance(detalle, dict) else None
         accion = parametros.get("accion") if isinstance(parametros, dict) else None
         if accion != ACCION_EMERGENCIA:
-            return None
+            return Solicitud(True, None, None, reconocida=False)
         instancia, contacto = contacto_de_evento(event)
         return Solicitud(True, contacto, MOTIVO_EMERGENCIA, instancia)
     argumentos = _argumentos_mcp(event)
     if argumentos is None:
-        return None
+        return Solicitud(False, None, None, reconocida=False)
     return Solicitud(False, argumentos.get("llamada"), argumentos.get("motivo"))
 
 
@@ -100,14 +100,18 @@ def limpiar_cache() -> None:
     _servicio.cache_clear()
 
 
-def _resolver(solicitud: Solicitud | None) -> ResultadoHerramienta:
-    """Resultado para la solicitud, sin lanzar."""
-    if solicitud is None:
+def _resolver(solicitud: Solicitud) -> ResultadoHerramienta:
+    """Resultado para la solicitud, sin lanzar.
+
+    Desde el flujo exige el `InstanceARN` propio; la ruta MCP no lo trae.
+    """
+    if not solicitud.reconocida:
         logger.warning("nova_herramienta_evento_no_reconocido")
         return ResultadoHerramienta.NO_APLICA
-    propia = os.environ.get(_VAR_INSTANCIA, "").strip().lower()
-    if solicitud.instancia is not None and propia and solicitud.instancia != propia:
-        logger.warning("nova_herramienta_instancia_ajena")
+    if solicitud.desde_flujo and not instancia_permitida(
+        solicitud.instancia, os.environ
+    ):
+        logger.warning("nova_herramienta_instancia_no_permitida")
         return ResultadoHerramienta.NO_APLICA
     if not llamadas_activas(os.environ):
         logger.warning("nova_herramienta_desactivada")
@@ -118,16 +122,12 @@ def _resolver(solicitud: Solicitud | None) -> ResultadoHerramienta:
 @logger.inject_lambda_context(log_event=False)
 def handler(event: object, context: object) -> dict[str, str] | str:
     """Escala el check-in en curso; `dict` para el flujo y texto para el modelo."""
-    solicitud = None
+    desde_flujo = False
     try:
         solicitud = solicitud_de_evento(event)
+        desde_flujo = solicitud.desde_flujo
         resultado = _resolver(solicitud)
     except Exception as error:  # nunca lanza (falta de config, etc.)
         logger.error("nova_herramienta_error", extra={"tipo": type(error).__name__})
         resultado = ResultadoHerramienta.ERROR
-    es_flujo = (
-        solicitud.desde_flujo
-        if solicitud
-        else isinstance(event, dict) and ("Details" in event)
-    )
-    return {"resultado": resultado.value} if es_flujo else resultado.value
+    return {"resultado": resultado.value} if desde_flujo else resultado.value
