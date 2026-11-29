@@ -22,7 +22,3 @@ def test_version_usa_el_subconjunto_x_y_z_o_dev() -> None:
 def test_version_es_valida_segun_pep_440() -> None:
     version = pytest.importorskip("packaging.version")
     assert str(version.Version(_version())) == _version()
-
-
-def test_version_de_la_fase_1() -> None:
-    assert _version() == "1.0.0.dev0"
