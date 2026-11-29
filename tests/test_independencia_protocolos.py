@@ -24,7 +24,9 @@ MODULOS_P7 = frozenset(
     )
 )
 FICHEROS = sorted((RAIZ / "core" / "protocolos").glob("*.py")) + [
-    RAIZ / "handlers" / "conversacion.py"
+    RAIZ / "core" / "conversar_protocolo.py",
+    RAIZ / "core" / "puertos_checkin.py",
+    RAIZ / "handlers" / "conversacion.py",
 ]
 
 

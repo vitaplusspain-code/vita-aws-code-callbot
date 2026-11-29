@@ -130,7 +130,7 @@ class TurnoProtocolo(Turno):
     conversación sigue): en ese caso `riesgo_absorbido` es `True`.
     """
 
-    estado: EstadoProtocolo  # type: ignore[assignment]
+    estado: EstadoProtocolo
     salida: Salida | None = None
     riesgo_absorbido: bool = field(default=False)
 

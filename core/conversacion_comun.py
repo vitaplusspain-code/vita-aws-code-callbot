@@ -123,6 +123,10 @@ class EstadoConversacion(Protocol):
         """Fallos seguidos en la pregunta actual."""
         ...
 
+    def a_atributos(self) -> dict[str, str]:
+        """Serializa el estado a `sessionAttributes` de Lex."""
+        ...
+
 
 @dataclass(frozen=True)
 class Observacion:
@@ -154,6 +158,7 @@ class Turno:
 
 
 def trato_valido(trato: Trato | str) -> Trato:
+    """Trato válido o `TratoInvalido`."""
     try:
         return Trato(trato)
     except ValueError:

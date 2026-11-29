@@ -11,7 +11,7 @@ import copy
 import functools
 import os
 import traceback
-from typing import Any
+from typing import Any, cast
 
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.logging import utils as logging_utils
@@ -94,8 +94,12 @@ def limpiar_cache() -> None:
 def _registrar_turno(turno: Turno, session_id: str) -> None:
     riesgo = turno.senal_riesgo
     estado = turno.estado
-    # El check-in tiene `paso`; el protocolo, `nodo` (ids fijos del guion).
-    paso = estado.nodo if isinstance(estado, EstadoProtocolo) else estado.paso.value
+    # El protocolo tiene `nodo`; la conversación diaria, `paso` (ids fijos del
+    # guion). No se importa `EstadoCheckin` para no depender de P7.
+    if isinstance(estado, EstadoProtocolo):
+        paso = estado.nodo
+    else:
+        paso = cast(Any, estado).paso.value
     salida = turno.salida if isinstance(turno, TurnoProtocolo) else None
     logger.info(
         "turno",
