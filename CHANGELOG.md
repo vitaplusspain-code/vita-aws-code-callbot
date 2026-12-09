@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1 (sin publicar)
+
+Hotfix sobre la 1.0.0. Pareja de `vita-aws-infra-callbot` 1.0.1.
+
+- **Sin límites de hora en el MVP (decisión 60):** el lanzador del check-in llama a cualquier hora y P3 también llama a la persona de noche. Las horas siguen siendo configurables (`FRANJA_HORA_INICIO`, `FRANJA_HORA_FIN`, `NOCHE_P3_ACTIVA`, `INICIO_NOCHE` y `FIN_NOCHE`) para volver a ponerlas en producción.
+- **Falla cerrado:** una hora presente pero inválida, o un inicio no menor que el fin, deja la franja de producción (09:00 a 20:45) en lugar de las 24 h, y una `NOCHE_P3_ACTIVA` inválida respeta la noche. Se anota como error en el log.
+- **Demo:** las personas en reposo tienen `call_time` vacío (no se llaman a ninguna hora), el recuadro «Qué funciona hoy y qué falta» y el hito 2 pasa a llamarse «Llamada del abuelit@».
+
 ## 1.0.0 (2026-11-29)
 
 Cierre de la fase 1 (MVP). Pareja de `vita-aws-infra-callbot` 1.0.0.
