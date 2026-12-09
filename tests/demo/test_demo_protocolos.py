@@ -68,7 +68,7 @@ def test_el_desplegable_tiene_las_cinco_opciones_en_orden() -> None:
         "P2 · Posible caída",
         "P3 · Inactividad prolongada",
         "P4 · Salida de la zona habitual",
-        "Hito 2 · Llamada de compañía",
+        "Hito 2 · Llamada del abuelit@",
     ]
     assert all(len(texto) > 20 for texto in protocolos.HITOS.values())
 

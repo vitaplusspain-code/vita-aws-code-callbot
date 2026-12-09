@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Iterator
+from datetime import time
 from typing import Any
 
 import pytest
@@ -291,3 +292,64 @@ class _Contexto:
     memory_limit_in_mb = 128
     invoked_function_arn = "arn:aws:lambda:eu-west-1:000000000000:function:f"
     aws_request_id = "req-1"
+
+
+# --- horarios configurables (hotfix 1.0.1, decisión 60) -------------------------
+
+
+def test_sin_variables_el_servicio_de_protocolos_no_tiene_regla_de_noche(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    for variable in ("NOCHE_P3_ACTIVA", "INICIO_NOCHE", "FIN_NOCHE"):
+        monkeypatch.delenv(variable, raising=False)
+
+    servicio = modulo.servicio_alerta()
+
+    assert servicio.noche_p3_activa is False
+    assert servicio.inicio_noche == time(21, 0)
+    assert servicio.fin_noche == time(9, 0)
+
+
+def test_con_los_valores_de_produccion_la_noche_de_p3_queda_activa(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.setenv("NOCHE_P3_ACTIVA", "true")
+    monkeypatch.setenv("INICIO_NOCHE", "21:00")
+    monkeypatch.setenv("FIN_NOCHE", "09:00")
+
+    servicio = modulo.servicio_alerta()
+
+    assert servicio.noche_p3_activa is True
+    assert servicio.inicio_noche == time(21, 0)
+    assert servicio.fin_noche == time(9, 0)
+
+
+def test_el_servicio_de_protocolos_lee_las_horas_de_la_noche_del_entorno(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.setenv("NOCHE_P3_ACTIVA", "true")
+    monkeypatch.setenv("INICIO_NOCHE", "23:00")
+    monkeypatch.setenv("FIN_NOCHE", "07:30")
+
+    servicio = modulo.servicio_alerta()
+
+    assert servicio.inicio_noche == time(23, 0)
+    assert servicio.fin_noche == time(7, 30)
+
+
+def test_con_valores_invalidos_el_servicio_respeta_la_noche_de_produccion(
+    entorno: Entorno, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activar(monkeypatch, "P2,P3,P4")
+    monkeypatch.setenv("NOCHE_P3_ACTIVA", "quizas")
+    monkeypatch.setenv("INICIO_NOCHE", "madrugada")
+    monkeypatch.setenv("FIN_NOCHE", "25:00")
+
+    servicio = modulo.servicio_alerta()
+
+    assert servicio.noche_p3_activa is True
+    assert servicio.inicio_noche == time(21, 0)
+    assert servicio.fin_noche == time(9, 0)

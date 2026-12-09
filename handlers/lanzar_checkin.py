@@ -31,6 +31,8 @@ from core.lanzador import (
 from handlers.config import (
     MODO_NOVA,
     flujo_checkin_nova,
+    franja_hora_fin,
+    franja_hora_inicio,
     lista_blanca_desde_entorno,
     llamadas_activas,
     modo_checkin,
@@ -67,6 +69,8 @@ def _servicio() -> ServicioCheckin:
         lista_blanca=lista_blanca,
         despertador=DespertadorLambda.desde_entorno(os.environ),
         version_guion=version,
+        hora_maxima=franja_hora_fin(os.environ),
+        hora_minima=franja_hora_inicio(os.environ),
     )
 
 
