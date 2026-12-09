@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 (sin publicar)
+## 1.0.1 (2026-12-09)
 
 Hotfix sobre la 1.0.0. Pareja de `vita-aws-infra-callbot` 1.0.1.
 
