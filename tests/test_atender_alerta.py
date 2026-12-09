@@ -1,7 +1,8 @@
 """`ServicioAlerta`: alerta con protocolo llama a la persona; lo demás, al familiar."""
 
 import logging
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, time
 from typing import Any
 
 import pytest
@@ -67,6 +68,7 @@ class Montaje:
         activos: frozenset[str] = frozenset({"P2", "P3", "P4"}),
         telefonos: frozenset[str] = frozenset({MOVIL_PERSONA, TELEFONO_FAMILIAR}),
         ahora: datetime = MEDIODIA,
+        noche_activa: bool = True,
     ) -> None:
         self.repo = repositorio or _repositorio()
         self.canal_familiar = CanalFalso()
@@ -88,6 +90,7 @@ class Montaje:
             protocolos_activos=activos,
             ahora=lambda: ahora,
             nuevo_id=lambda: CALL_ID,
+            noche_p3_activa=noche_activa,
         )
 
     def atender(self) -> Desenlace:
@@ -463,3 +466,56 @@ def test_de_noche_si_falla_registrar_la_inactividad_no_despierta_a_nadie() -> No
 
     assert m.atender().resultado is Resultado.INACTIVIDAD_NOCTURNA
     assert m.canal_familiar.llamadas == []
+
+
+def test_con_inicio_de_noche_movido_la_inactividad_a_las_22_todavia_llama() -> None:
+    alerta = _alerta(rule_id="inactivity", severity="high")
+    m = Montaje(_repositorio(alerta), ahora=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
+    m.servicio = replace(m.servicio, inicio_noche=time(23, 0))
+
+    assert m.atender().resultado is Resultado.PROTOCOLO_LLAMADA
+
+
+def test_con_la_regla_de_noche_activa_el_fin_configurado_manda() -> None:
+    alerta = _alerta(rule_id="inactivity", severity="high")
+    # 06:00 de Madrid, con la noche acabando a las 07:00.
+    m = Montaje(_repositorio(alerta), ahora=datetime(2026, 11, 27, 5, 0, tzinfo=UTC))
+    m.servicio = replace(m.servicio, fin_noche=time(7, 0))
+
+    assert m.atender().resultado is Resultado.INACTIVIDAD_NOCTURNA
+
+
+def test_el_servicio_por_defecto_no_tiene_regla_de_noche_en_el_mvp() -> None:
+    alerta = _alerta(rule_id="inactivity", severity="high")
+    m = Montaje(_repositorio(alerta), ahora=MADRUGADA)
+    m.servicio = replace(m.servicio, noche_p3_activa=False)
+    por_defecto = ServicioAlerta(
+        repositorio=m.repo,
+        canal=m.canal_persona,
+        lista_blanca=m.servicio.lista_blanca,
+        aviso=m.servicio.aviso,
+        reglas=REGLAS,
+        protocolos_activos=frozenset({"P2", "P3", "P4"}),
+        ahora=lambda: MADRUGADA,
+        nuevo_id=lambda: CALL_ID,
+    )
+
+    assert por_defecto.noche_p3_activa is False
+    assert por_defecto.atender(ALERTA_ID).resultado is Resultado.PROTOCOLO_LLAMADA
+
+
+def test_con_noche_desactivada_la_inactividad_de_madrugada_llama_a_la_persona() -> None:
+    alerta = _alerta(rule_id="inactivity", severity="high")
+    m = Montaje(_repositorio(alerta), ahora=MADRUGADA, noche_activa=False)
+
+    desenlace = m.atender()
+
+    assert desenlace.resultado is Resultado.PROTOCOLO_LLAMADA
+    assert len(m.canal_persona.llamadas) == 1
+
+
+def test_con_inicio_de_noche_por_defecto_la_inactividad_a_las_22_se_registra() -> None:
+    alerta = _alerta(rule_id="inactivity", severity="high")
+    m = Montaje(_repositorio(alerta), ahora=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
+
+    assert m.atender().resultado is Resultado.INACTIVIDAD_NOCTURNA

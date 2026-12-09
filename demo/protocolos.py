@@ -39,7 +39,7 @@ PROPOSITO_GEOCERCA = "protocol_geofence"
 PROPOSITOS_PROTOCOLO = (PROPOSITO_CAIDA, PROPOSITO_INACTIVIDAD, PROPOSITO_GEOCERCA)
 
 HITO_AVISO = "Hito 1 · Aviso urgente al familiar (SOS)"
-HITO_COMPANIA = "Hito 2 · Llamada de compañía"
+HITO_COMPANIA = "Hito 2 · Llamada del abuelit@"
 
 
 @dataclass(frozen=True)

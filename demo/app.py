@@ -329,6 +329,19 @@ def main() -> None:
     st.set_page_config(page_title="Callbot VitaPlus · Demo", page_icon="📞")
     st.title("📞 Callbot VitaPlus · Demo")
     st.warning("Demo con datos inventados. Solo se llama a los móviles de la demo.")
+    with st.expander("Qué funciona hoy y qué falta", expanded=True):
+        st.markdown(
+            "**Funciona hoy**\n"
+            "- Aviso SOS al familiar (hito 1).\n"
+            "- Llamada diaria al mayor con guion (hito 2).\n"
+            "- Protocolos P2, P3 y P4: al mayor le llega la llamada con las "
+            "preguntas del árbol de decisión.\n"
+            "- Se guarda cómo acabó cada protocolo.\n"
+            "- Se llama al familiar cuando el árbol decide avisarle.\n"
+            "- Si el mayor no coge el teléfono, se avisa al familiar.\n\n"
+            "**Lo siguiente**\n"
+            "- Conversación libre con IA en la llamada diaria, en lugar del guion."
+        )
     try:
         _demo()
     except ErrorDemo as error:

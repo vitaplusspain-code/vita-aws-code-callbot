@@ -19,13 +19,13 @@ Las personas mayores y sus datos son inventados; los familiares (Fran, Tomás y 
 
 ## Qué hace con las demás personas de la demo (hito 2)
 
-El lanzador es **global**: llama a cualquier persona de la base de dev que tenga su `call_time` en la ventana (desde su hora hasta 30 min después, franja de 09:00 a 20:45); lo único que lo limita es la lista blanca de móviles. Para que solo suene el móvil elegido entre las personas de la demo:
+El lanzador es **global**: llama a cualquier persona de la base de dev que tenga su `call_time` en la ventana (desde su hora hasta 30 min después, franja de las 24 h en el MVP, de 00:00 a 23:59; ver más abajo); lo único que lo limita es la lista blanca de móviles. Para que solo suene el móvil elegido entre las personas de la demo:
 
-- la elegida pasa a `call_time` = hora de la base en Madrid, un minuto antes (con mínimo 09:00), y `call_days = NULL` (todos los días); al terminar el lanzador, aunque falle, se devuelve a `03:00`;
-- las otras dos personas de la demo pasan a `call_time = 03:00`, fuera de la franja, así que no se las llama;
-- `datos-demo.sql` ya arranca a las tres en las 03:00.
+- la elegida pasa a `call_time` = hora de la base en Madrid, un minuto antes (con el inicio de la franja como mínimo), y `call_days = NULL` (todos los días); al terminar el lanzador, aunque falle, se devuelve al reposo (`call_time = NULL`);
+- las otras dos personas de la demo pasan a `call_time = NULL` (reposo): el lanzador solo lee y reserva perfiles con hora, así que no se las llama a ninguna hora, con cualquier franja (no hace falta migración);
+- `datos-demo.sql` ya arranca a las tres en reposo (`call_time = NULL`).
 
-Fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra; una llamada sin cerrar desde hace más de 10 minutos (el flujo de Connect falló antes de llegar a la Lambda) sale como «Sin resultado registrado» y no bloquea.
+Decisión 60: en el MVP no hay límites de hora, así que la franja son las 24 h (de 00:00 a 23:59) y la interfaz nunca avisa de «fuera de franja». Se puede estrechar con las variables opcionales `FRANJA_HORA_INICIO` y `FRANJA_HORA_FIN` (`HH:MM`, de 00:00 a 23:59, con el inicio menor que el fin; si no valen, 00:00 y 23:59) en `.env.local`; deben coincidir con los parámetros `FranjaHoraInicio` y `FranjaHoraFin` del despliegue. Con los valores de producción (`FRANJA_HORA_INICIO=09:00` y `FRANJA_HORA_FIN=20:45`), fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra; una llamada sin cerrar desde hace más de 10 minutos (el flujo de Connect falló antes de llegar a la Lambda) sale como «Sin resultado registrado» y no bloquea.
 
 En el hito 1 el flujo de aviso no guarda el resultado de la llamada: la pantalla sondea ~60 s y acaba en «Llamada realizada» (sin duración), sin saber si el familiar contestó o reconoció el aviso. El botón «Llamar» se bloquea 60 s tras cada pulsación (todas las opciones).
 
@@ -82,7 +82,7 @@ El perfil `callbot-dev` necesitaría, además de lo que ya usa `aplicar_sql.py`:
 
 - Si el horario del check-in (Scheduler) está encendido, la elegida también podría recibir la llamada del propio horario; la reserva diaria impide duplicados.
 - La Data API puede tardar ~15 s si Aurora está pausada: el frontal reintenta solo.
-- El hito 2 solo se puede repetir dentro de la franja; cada pulsación borra el check-in de hoy de esa persona.
+- El hito 2 solo se puede repetir dentro de la franja (en el MVP, a cualquier hora salvo de 23:45 a 00:15, cuando la interfaz no deja lanzar porque la hora de llamada caería en el día anterior); cada pulsación borra el check-in de hoy de esa persona.
 
 ## Tests
 

@@ -49,12 +49,15 @@ _MADRID = ZoneInfo(ZONA_HORARIA)
 # Desde la hora de la persona hasta este margen se la sigue considerando «ahora»
 # (cubre un horario que se lanza cada pocos minutos o un retraso de la Lambda).
 VENTANA_TOLERANCIA = timedelta(minutes=30)
-# Franja del `call_time` del perfil (hora de Madrid), ambos límites incluidos: el
-# horario de infra dispara cada 15 min de 09:00 a 20:45, así que 20:45 es el
-# último disparo y con la ventana de 30 min la última llamada empieza antes de
-# las 21:15. Un `call_time` fuera de la franja nunca se llama.
-HORA_MINIMA_LLAMADA = time(9, 0)
-HORA_MAXIMA_CALL_TIME = time(20, 45)
+# Franja del `call_time` del perfil (hora de Madrid), ambos límites incluidos.
+# Decisión 60: en el MVP no hay límites de hora (se puede llamar a cualquier
+# hora, para las demos y las pruebas), así que la franja por defecto son las
+# 24 h: de 00:00 a 23:59. Para producción se ponen `FRANJA_HORA_INICIO=09:00` y
+# `FRANJA_HORA_FIN=20:45` (con `CheckinHorario=cron(0/15 9-20 * * ? *)`: el
+# último disparo es a las 20:45 y la última llamada empieza antes de las 21:15).
+# Un `call_time` fuera de la franja nunca se llama.
+HORA_MINIMA_LLAMADA = time(0, 0)
+HORA_MAXIMA_CALL_TIME = time(23, 59)
 # Tope de check-ins reservados en un día de Madrid (freno al coste por un error).
 TOPE_DIARIO_CHECKIN = 50
 # Tope de llamadas por invocación (timeout de 120 s; cada una son 3 accesos).
@@ -85,6 +88,10 @@ class ReservaCheckin:
     call_id: str
     candidato: Candidato
     version_guion: str
+    # Franja con la que se decidió llamar (el repositorio la vuelve a comprobar
+    # al reservar).
+    hora_maxima: time = HORA_MAXIMA_CALL_TIME
+    hora_minima: time = HORA_MINIMA_LLAMADA
 
 
 @dataclass(frozen=True)
@@ -149,17 +156,26 @@ class Despertador(Protocol):
         ...
 
 
-def toca_llamar(candidato: Candidato, ahora: datetime) -> bool:
+def toca_llamar(
+    candidato: Candidato,
+    ahora: datetime,
+    hora_maxima: time = HORA_MAXIMA_CALL_TIME,
+    hora_minima: time = HORA_MINIMA_LLAMADA,
+) -> bool:
     """Indica si `ahora` cae en la ventana de llamada de la persona.
 
-    Solo se llama a quien tiene `call_time` entre `HORA_MINIMA_LLAMADA` y
-    `HORA_MAXIMA_CALL_TIME`. La ventana empieza a su hora (hora de Madrid) y
-    dura `VENTANA_TOLERANCIA`, sin pasar de la medianoche. El día se mira en
+    Solo se llama a quien tiene `call_time` entre `hora_minima` y `hora_maxima`
+    (por defecto, todo el día). La ventana empieza a su hora (hora de Madrid) y
+    dura `VENTANA_TOLERANCIA`, **sin pasar de la medianoche**: un `call_time` de
+    las 23:50 solo se llama si algún disparo cae entre las 23:50 y las 23:59, y
+    a las 00:00 ya es otro día. No se alarga al día siguiente porque la reserva
+    es una por día de Madrid y se llamaría dos veces. Con un disparo cada 15
+    minutos, un `call_time` de más de 23:45 no se llama nunca. El día se mira en
     hora de Madrid.
     """
     if ahora.tzinfo is None:
         raise ValueError("`ahora` necesita zona horaria.")
-    if not HORA_MINIMA_LLAMADA <= candidato.hora <= HORA_MAXIMA_CALL_TIME:
+    if not hora_minima <= candidato.hora <= hora_maxima:
         return False
     local = ahora.astimezone(_MADRID)
     if candidato.dias is not None and local.isoweekday() not in candidato.dias:
@@ -185,6 +201,8 @@ class ServicioCheckin:
     lista_blanca: ListaBlanca
     nuevo_id: Callable[[], str] = _uuid_nuevo
     despertador: Despertador | None = None
+    hora_maxima: time = HORA_MAXIMA_CALL_TIME
+    hora_minima: time = HORA_MINIMA_LLAMADA
 
     def lanzar(
         self, ahora: datetime, queda_tiempo: Callable[[], bool] = lambda: True
@@ -197,7 +215,11 @@ class ServicioCheckin:
         propaga.
         """
         debidos = sorted(
-            (c for c in self.repositorio.candidatos() if toca_llamar(c, ahora)),
+            (
+                c
+                for c in self.repositorio.candidatos()
+                if toca_llamar(c, ahora, self.hora_maxima, self.hora_minima)
+            ),
             key=lambda c: (c.hora, c.person_id),
         )
         permitidos = [c for c in debidos if self.lista_blanca.permite(c.telefono)]
@@ -221,7 +243,13 @@ class ServicioCheckin:
         self, candidato: Candidato, resumen: ResumenLanzamiento
     ) -> ResumenLanzamiento:
         """Reserva la fila y llama; devuelve el resumen actualizado."""
-        reserva = ReservaCheckin(self.nuevo_id(), candidato, VERSION_GUION_LLAMADA)
+        reserva = ReservaCheckin(
+            self.nuevo_id(),
+            candidato,
+            VERSION_GUION_LLAMADA,
+            self.hora_maxima,
+            self.hora_minima,
+        )
         if not self.repositorio.reservar_llamada(reserva):
             return replace(resumen, ya_reservadas=resumen.ya_reservadas + 1)
         try:
