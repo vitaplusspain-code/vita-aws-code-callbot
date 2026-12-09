@@ -340,7 +340,7 @@ def test_el_servicio_de_protocolos_lee_las_horas_de_la_noche_del_entorno(
     assert servicio.fin_noche == time(7, 30)
 
 
-def test_con_valores_invalidos_el_servicio_usa_los_del_mvp(
+def test_con_valores_invalidos_el_servicio_respeta_la_noche_de_produccion(
     entorno: Entorno, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _activar(monkeypatch, "P2,P3,P4")
@@ -350,6 +350,6 @@ def test_con_valores_invalidos_el_servicio_usa_los_del_mvp(
 
     servicio = modulo.servicio_alerta()
 
-    assert servicio.noche_p3_activa is False
+    assert servicio.noche_p3_activa is True
     assert servicio.inicio_noche == time(21, 0)
     assert servicio.fin_noche == time(9, 0)

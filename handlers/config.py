@@ -66,6 +66,8 @@ VAR_INICIO_NOCHE = "INICIO_NOCHE"
 VAR_FIN_NOCHE = "FIN_NOCHE"
 # Igual que `AllowedPattern` de los parámetros de hora de la plantilla.
 _PATRON_HORA = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]", re.ASCII)
+# Franja de producción: la que se usa si la configuración de la franja es inválida.
+FRANJA_SEGURA = (time(9, 0), time(20, 45))
 ANTIGUEDAD_POR_DEFECTO_SEGUNDOS = 900
 # Igual que el máximo de la plantilla SAM (un día).
 ANTIGUEDAD_TOPE_SEGUNDOS = 86400
@@ -203,20 +205,42 @@ def _hora_de_variable(
     return hora
 
 
+def _hora_de_franja(
+    entorno: Mapping[str, str], variable: str, defecto: time, aviso: str
+) -> time | None:
+    """Lee una hora de la franja; ausente o vacía, `defecto`; inválida, `None`.
+
+    Una inválida se anota como error sin el valor.
+    """
+    texto = entorno.get(variable, "").strip()
+    if not texto:
+        return defecto
+    hora = _hora_opcional(texto)
+    if hora is None:
+        logger.error(aviso)
+    return hora
+
+
 def _franja(entorno: Mapping[str, str]) -> tuple[time, time]:
-    """Inicio y fin de la franja del check-in; incoherentes, las 24 h del MVP."""
-    inicio = _hora_de_variable(
+    """Inicio y fin de la franja del check-in.
+
+    Falla cerrado: una hora presente pero inválida, o un inicio no menor que el
+    fin, no abre las 24 h, sino que deja la franja de producción.
+    """
+    inicio = _hora_de_franja(
         entorno,
         VAR_FRANJA_HORA_INICIO,
         HORA_MINIMA_LLAMADA,
         "franja_hora_inicio_invalida",
     )
-    fin = _hora_de_variable(
+    fin = _hora_de_franja(
         entorno, VAR_FRANJA_HORA_FIN, HORA_MAXIMA_CALL_TIME, "franja_hora_fin_invalida"
     )
+    if inicio is None or fin is None:
+        return FRANJA_SEGURA
     if inicio >= fin:
-        logger.warning("franja_horas_incoherentes")
-        return HORA_MINIMA_LLAMADA, HORA_MAXIMA_CALL_TIME
+        logger.error("franja_horas_incoherentes")
+        return FRANJA_SEGURA
     return inicio, fin
 
 
@@ -224,8 +248,8 @@ def franja_hora_inicio(entorno: Mapping[str, str]) -> time:
     """Inicio de la franja del check-in (`FRANJA_HORA_INICIO`, `HH:MM`, 00:00-23:59).
 
     Opcional: ausente o vacía, 00:00 (MVP, sin límite). Debe ser menor que el fin
-    de la franja; si no, o si no es válida, se usan 00:00 y 23:59 y se anota un
-    aviso sin el valor. En producción, 09:00.
+    de la franja; si no, o si alguna de las dos no es válida, se usa la franja de
+    producción (`FRANJA_SEGURA`) y se anota un error sin el valor.
     """
     return _franja(entorno)[0]
 
@@ -242,16 +266,16 @@ def franja_hora_fin(entorno: Mapping[str, str]) -> time:
 def noche_p3_activa(entorno: Mapping[str, str]) -> bool:
     """Indica si P3 respeta la noche: `NOCHE_P3_ACTIVA` en `true` (MVP: `false`).
 
-    Ausente, vacía o inválida es `false` (P3 llama siempre); una inválida se
-    anota en el log sin el valor.
+    Ausente o vacía es `false` (P3 llama siempre). Falla cerrado: una inválida
+    es `true` (respeta la noche) y se anota como error sin el valor.
     """
     texto = entorno.get(VAR_NOCHE_P3_ACTIVA, "").strip().lower()
     if texto in ("", "false"):
         return False
     if texto == "true":
         return True
-    logger.warning("noche_p3_activa_invalida")
-    return False
+    logger.error("noche_p3_activa_invalida")
+    return True
 
 
 def inicio_noche(entorno: Mapping[str, str]) -> time:

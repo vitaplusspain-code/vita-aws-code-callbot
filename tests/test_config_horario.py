@@ -32,6 +32,8 @@ PRODUCCION = {
     VAR_FIN_NOCHE: "09:00",
 }
 HORAS_INVALIDAS = ["24:00", "9:30", "20:45:00", "20.45", "abc", "20:60", "٢٠:٤٥"]
+# Una configuración presente pero inválida no abre las 24 h: cierra a producción.
+FRANJA_SEGURA = (time(9, 0), time(20, 45))
 
 
 def test_los_nombres_de_las_variables() -> None:
@@ -94,42 +96,49 @@ def test_franja_hora_fin_acepta_todo_el_dia(valor: str, esperado: time) -> None:
 
 
 @pytest.mark.parametrize("valor", HORAS_INVALIDAS)
-def test_franja_hora_inicio_invalida_usa_el_defecto_y_avisa_sin_el_valor(
+def test_franja_hora_inicio_invalida_cierra_a_produccion_y_avisa_sin_el_valor(
     valor: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
-        resultado = franja_hora_inicio({VAR_FRANJA_HORA_INICIO: valor})
+    entorno = {VAR_FRANJA_HORA_INICIO: valor}
 
-    assert resultado == time(0, 0)
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        franja = (franja_hora_inicio(entorno), franja_hora_fin(entorno))
+
+    assert franja == FRANJA_SEGURA
     assert "franja_hora_inicio_invalida" in caplog.text
     assert valor not in caplog.text
+    assert all(r.levelno == logging.ERROR for r in caplog.records)
 
 
 @pytest.mark.parametrize("valor", HORAS_INVALIDAS)
-def test_franja_hora_fin_invalida_usa_el_defecto_y_avisa_sin_el_valor(
+def test_franja_hora_fin_invalida_cierra_a_produccion_y_avisa_sin_el_valor(
     valor: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
-        resultado = franja_hora_fin({VAR_FRANJA_HORA_FIN: valor})
+    entorno = {VAR_FRANJA_HORA_FIN: valor}
 
-    assert resultado == time(23, 59)
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        franja = (franja_hora_inicio(entorno), franja_hora_fin(entorno))
+
+    assert franja == FRANJA_SEGURA
     assert "franja_hora_fin_invalida" in caplog.text
     assert valor not in caplog.text
+    assert all(r.levelno == logging.ERROR for r in caplog.records)
 
 
 @pytest.mark.parametrize(
     ("inicio", "fin"), [("20:45", "09:00"), ("09:00", "09:00"), ("23:59", "00:00")]
 )
-def test_inicio_no_menor_que_fin_deja_la_franja_del_mvp_y_avisa(
+def test_inicio_no_menor_que_fin_cierra_a_produccion_y_avisa(
     inicio: str, fin: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     entorno = {VAR_FRANJA_HORA_INICIO: inicio, VAR_FRANJA_HORA_FIN: fin}
 
     with caplog.at_level(logging.WARNING, logger=_LOGGER):
-        assert franja_hora_inicio(entorno) == time(0, 0)
-        assert franja_hora_fin(entorno) == time(23, 59)
+        assert franja_hora_inicio(entorno) == time(9, 0)
+        assert franja_hora_fin(entorno) == time(20, 45)
 
     assert "franja_horas_incoherentes" in caplog.text
+    assert all(r.levelno == logging.ERROR for r in caplog.records)
 
 
 def test_inicio_solo_se_compara_con_el_fin_efectivo() -> None:
@@ -160,14 +169,14 @@ def test_noche_p3_activa_solo_con_true(valor: str, esperado: bool) -> None:
 
 
 @pytest.mark.parametrize("valor", ["1", "yes", "si", "on", "verdadero", "truee"])
-def test_noche_p3_activa_invalida_es_false_y_avisa_sin_el_valor(
+def test_noche_p3_activa_invalida_respeta_la_noche_y_avisa_sin_el_valor(
     valor: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.WARNING, logger=_LOGGER):
-        assert noche_p3_activa({VAR_NOCHE_P3_ACTIVA: valor}) is False
+        assert noche_p3_activa({VAR_NOCHE_P3_ACTIVA: valor}) is True
 
-    assert "noche_p3_activa_invalida" in caplog.text
     assert caplog.messages == ["noche_p3_activa_invalida"]
+    assert caplog.records[0].levelno == logging.ERROR
 
 
 @pytest.mark.parametrize(

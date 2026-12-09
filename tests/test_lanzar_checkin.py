@@ -529,7 +529,7 @@ def test_con_la_franja_de_produccion_se_reserva_con_esa_franja(
     assert any("cp.call_time >= TIME '09:00'" in s for s in aurora.sentencias)
 
 
-def test_con_franja_invalida_el_servicio_usa_las_24_horas(
+def test_con_franja_invalida_el_servicio_cierra_a_la_franja_de_produccion(
     mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("FRANJA_HORA_INICIO", "pronto")
@@ -537,4 +537,4 @@ def test_con_franja_invalida_el_servicio_usa_las_24_horas(
 
     servicio = modulo._servicio()
 
-    assert (servicio.hora_minima, servicio.hora_maxima) == (time(0, 0), time(23, 59))
+    assert (servicio.hora_minima, servicio.hora_maxima) == (time(9, 0), time(20, 45))
