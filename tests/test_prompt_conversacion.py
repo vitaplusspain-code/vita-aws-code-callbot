@@ -45,11 +45,12 @@ def test_el_fichero_existe_y_carga(prompt: dict[str, Any]) -> None:
     assert set(prompt) == {"system", "messages"}
 
 
-def test_estructura_de_mensajes(prompt: dict[str, Any]) -> None:
-    mensajes = prompt["messages"]
-    assert [m["role"] for m in mensajes] == ["user", "assistant"]
-    assert "{{$.transcript}}" in mensajes[0]["content"]
-    assert mensajes[-1]["content"].strip() == "<message>"
+def test_estructura_de_mensajes_de_orquestacion(prompt: dict[str, Any]) -> None:
+    # Connect solo admite el historial seguido, si acaso, del prefill del asistente.
+    historial, prefill = prompt["messages"]
+    assert historial == "{{$.conversationHistory}}"
+    assert prefill["role"] == "assistant"
+    assert prefill["content"].strip() == "<message>"
 
 
 def test_las_secciones_estan_en_el_orden_de_aws(system: str) -> None:
@@ -125,6 +126,21 @@ def test_emergencia_pide_actuar_sin_despedidas(system: str) -> None:
     assert "no te despidas" in seccion
 
 
+def test_emergencia_dice_el_112_antes_de_la_herramienta(system: str) -> None:
+    # Red de seguridad: si la herramienta no se dispara, la persona ya ha oído el 112.
+    seccion = system.split("emergencia():", 1)[1].split("escalar(motivo, llamada):", 1)[
+        0
+    ]
+    assert "antes de llamarla" in seccion
+    assert "que llame al 112 ahora" in seccion
+
+
+def test_el_cierre_usa_la_herramienta_complete(system: str) -> None:
+    # El flujo cierra la llamada cuando el agente devuelve Tool = 'Complete'.
+    cierre = system.split("Cierre:", 1)[1].split("RESTRICCIONES", 1)[0]
+    assert "herramienta Complete" in cierre
+
+
 def test_escalar_no_corta_la_conversacion(system: str) -> None:
     seccion = system.split("escalar(motivo, llamada):", 1)[1].split(
         "DATOS DE LA PERSONA"
@@ -157,9 +173,9 @@ def test_el_prompt_no_lleva_markdown_para_voz_en_el_ejemplo(system: str) -> None
 
 def test_no_queda_ninguna_variable_sin_documentar(prompt: dict[str, Any]) -> None:
     usadas = set()
-    for texto in [prompt["system"], *(m["content"] for m in prompt["messages"])]:
+    for texto in modulo._textos(prompt):
         usadas |= variables_de(texto)
-    permitidas = variables_documentadas() | {"$.transcript", "$.locale"}
+    permitidas = variables_documentadas() | {"$.conversationHistory", "$.locale"}
     assert usadas <= permitidas
     assert {u for u in usadas if u.startswith("$.Custom.")} <= variables_documentadas()
 
@@ -187,7 +203,7 @@ def _roto(prompt: dict[str, Any], cambio: str) -> object:
     elif cambio == "prefill_distinto":
         copia["messages"][-1]["content"] = "Hola"
     elif cambio == "rol_malo":
-        copia["messages"][0]["role"] = "system"
+        copia["messages"][-1]["role"] = "user"
     elif cambio == "sin_messages":
         copia["messages"] = []
     elif cambio == "variable_ajena":
@@ -195,7 +211,13 @@ def _roto(prompt: dict[str, Any], cambio: str) -> object:
     elif cambio == "custom_sin_documentar":
         copia["system"] += "\n{{$.Custom.dni}}"
     elif cambio == "llaves_sueltas":
-        copia["system"] += "\n{{ $.transcript"
+        copia["system"] += "\n{{ $.locale"
+    elif cambio == "historial_como_turno_user":
+        copia["messages"][0] = {"role": "user", "content": "{{$.conversationHistory}}"}
+    elif cambio == "transcript_en_vez_de_historial":
+        copia["messages"][0] = "{{$.transcript}}"
+    elif cambio == "turno_de_mas":
+        copia["messages"].insert(1, {"role": "user", "content": "Hola"})
     return copia
 
 
@@ -210,6 +232,9 @@ def _roto(prompt: dict[str, Any], cambio: str) -> object:
         "variable_ajena",
         "custom_sin_documentar",
         "llaves_sueltas",
+        "historial_como_turno_user",
+        "transcript_en_vez_de_historial",
+        "turno_de_mas",
     ],
 )
 def test_validar_rechaza_prompts_rotos(prompt: dict[str, Any], cambio: str) -> None:
