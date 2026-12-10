@@ -36,7 +36,10 @@ RUTA_PROMPT = (
 )
 
 PREFILL_RESPUESTA = "<message>"
-VARIABLES_CONNECT = frozenset({"$.transcript", "$.locale"})
+# En los prompts de tipo Orchestration, Connect solo admite en `messages` el
+# historial de la conversación, seguido como mucho del prefill del asistente.
+HISTORIAL_CONVERSACION = "{{$.conversationHistory}}"
+VARIABLES_CONNECT = frozenset({"$.conversationHistory", "$.locale"})
 _PREFIJO_CUSTOM = "$.Custom."
 
 _VARIABLE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
@@ -66,7 +69,9 @@ def cargar_prompt() -> dict[str, Any]:
 
 
 def _textos(prompt: dict[str, Any]) -> list[str]:
-    return [prompt["system"], *(m["content"] for m in prompt["messages"])]
+    """Textos con variables. Solo para un prompt con la estructura ya validada."""
+    historial, prefill = prompt["messages"]
+    return [prompt["system"], historial, prefill["content"]]
 
 
 def validar_prompt(prompt: object) -> None:
@@ -77,17 +82,19 @@ def validar_prompt(prompt: object) -> None:
     if not isinstance(system, str) or not system.strip():
         raise ValueError("Falta 'system' (texto no vacío).")
     mensajes = prompt.get("messages")
-    if not isinstance(mensajes, list) or not mensajes:
+    if not isinstance(mensajes, list):
         raise ValueError("Falta 'messages' (lista no vacía).")
-    for mensaje in mensajes:
-        if (
-            not isinstance(mensaje, dict)
-            or mensaje.get("role") not in {"user", "assistant"}
-            or not isinstance(mensaje.get("content"), str)
-        ):
-            raise ValueError("Cada mensaje necesita role user/assistant y content.")
-    ultimo = mensajes[-1]
-    if ultimo["role"] != "assistant" or ultimo["content"].strip() != PREFILL_RESPUESTA:
+    if len(mensajes) != 2 or mensajes[0] != HISTORIAL_CONVERSACION:
+        raise ValueError(
+            f"'messages' debe ser '{HISTORIAL_CONVERSACION}' y el prefill '<message>'."
+        )
+    prefill = mensajes[1]
+    if (
+        not isinstance(prefill, dict)
+        or prefill.get("role") != "assistant"
+        or not isinstance(prefill.get("content"), str)
+        or prefill["content"].strip() != PREFILL_RESPUESTA
+    ):
         raise ValueError("El último mensaje debe ser el prefill assistant '<message>'.")
     _validar_variables(prompt)
 

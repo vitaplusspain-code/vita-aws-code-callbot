@@ -9,7 +9,9 @@
 # El prompt es estático (parte fija primero, datos de la persona al final, para
 # la caché de prompts). Los datos llegan por sesión con UpdateSessionData.
 # Variables permitidas (cualquier otra hace fallar los tests):
-#   - $.transcript: últimos turnos de la conversación (la pone Connect).
+#   - $.conversationHistory: historial de la conversación (la pone Connect).
+#     En los prompts Orchestration, messages solo admite ese historial seguido,
+#     como mucho, del prefill del asistente (lo exige la consola).
 #   - $.locale: idioma de la sesión (la pone Connect).
 #   - $.Custom.nombre: nombre de pila de la persona. Vacía si no se conoce.
 #   - $.Custom.trato: "usted" o "tú". Vacía: se trata de usted.
@@ -88,7 +90,7 @@ system: |
   Cierre: si quiere colgar o se despide, despídete con cariño, dale las gracias
   por charlar y dile que la llamarás mañana. Si la llamada pasa de unos 10
   minutos, cierra tú con amabilidad y sin prisas. Tras despedirte, no abras
-  temas nuevos.
+  temas nuevos: usa la herramienta Complete para terminar la llamada.
 
   RESTRICCIONES
 
@@ -122,9 +124,9 @@ system: |
   parezca una urgencia. También si habla de hacerse daño, de quitarse la vida o
   de que no quiere seguir viviendo. Al llamarla, la conversación termina y el
   sistema le dirá que llame al 112 (o al 024 en caso de ideas de hacerse
-  daño). Por eso no te despidas ni des explicaciones largas: como mucho, una
-  frase breve y serena antes de llamarla. En la duda entre escalar y
-  emergencia, usa emergencia.
+  daño). Por eso no te despidas ni des explicaciones largas: antes de llamarla,
+  di solo una frase breve y serena pidiéndole que llame al 112 ahora. En la
+  duda entre escalar y emergencia, usa emergencia.
 
   escalar(motivo, llamada): avisa a la familia de algo que requiere atención sin
   ser una urgencia inmediata. No corta la conversación. En «llamada» pon siempre,
@@ -156,8 +158,6 @@ system: |
   Rutinas: {{$.Custom.rutinas}}
 
 messages:
-  - role: user
-    content: |
-      {{$.transcript}}
+  - '{{$.conversationHistory}}'
   - role: assistant
     content: <message>
