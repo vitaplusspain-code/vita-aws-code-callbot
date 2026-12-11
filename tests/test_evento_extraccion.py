@@ -153,3 +153,15 @@ def test_sin_hoy_usa_la_fecha_actual() -> None:
     ahora = datetime.now(UTC)
 
     assert solicitudes_de_evento(_lens(ahora.isoformat()))[0].dia == ahora.date()
+
+
+def test_notificacion_de_s3_con_clave_ivr_se_acepta() -> None:
+    clave = f"Analysis/Voice/ivr/2026/12/11/{ID}_analysis_2026-12-11T10:00:00Z.json"
+
+    assert solicitudes_de_evento(_s3(clave)) == (SolicitudExtraccion(ID, clave=clave),)
+
+
+def test_clave_ivr_con_uuid_malo_se_ignora() -> None:
+    clave = "Analysis/Voice/ivr/2026/12/11/malo_analysis_2026-12-11T10:00:00Z.json"
+
+    assert solicitudes_de_evento(_s3(clave)) == ()
