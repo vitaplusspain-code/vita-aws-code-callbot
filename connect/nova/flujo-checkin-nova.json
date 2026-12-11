@@ -210,7 +210,7 @@
       "Type": "InvokeLambdaFunction",
       "Parameters": {
         "LambdaFunctionARN": "SUSTITUIR_ARN_LAMBDA_NOVA_DATOS_SESION",
-        "InvocationTimeLimitSeconds": "8",
+        "InvocationTimeLimitSeconds": "3",
         "InvocationType": "SYNCHRONOUS",
         "ResponseValidation": {
           "ResponseType": "STRING_MAP"

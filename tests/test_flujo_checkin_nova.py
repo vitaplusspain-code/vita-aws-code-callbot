@@ -352,3 +352,25 @@ def test_sin_arn_ni_datos_reales_y_con_marcadores() -> None:
         "SUSTITUIR_ARN_ALIAS_BOT_NOVA",
         *LAMBDAS,
     }
+
+
+def _lambda(acciones: Acciones, marcador: str) -> Accion:
+    return next(
+        a
+        for a in _de_tipo(acciones, "InvokeLambdaFunction")
+        if a["Parameters"]["LambdaFunctionARN"] == marcador
+    )
+
+
+def test_los_datos_de_sesion_esperan_como_mucho_3_segundos(
+    acciones: Acciones,
+) -> None:
+    # Más silencio al descolgar es peor que un saludo sin el nombre.
+    datos = _lambda(acciones, "SUSTITUIR_ARN_LAMBDA_NOVA_DATOS_SESION")
+    assert datos["Parameters"]["InvocationTimeLimitSeconds"] == "3"
+
+
+def test_la_emergencia_sigue_esperando_8_segundos(acciones: Acciones) -> None:
+    # El aviso a la familia necesita su respuesta: no se recorta.
+    herramientas = _lambda(acciones, "SUSTITUIR_ARN_LAMBDA_NOVA_HERRAMIENTAS")
+    assert herramientas["Parameters"]["InvocationTimeLimitSeconds"] == "8"
