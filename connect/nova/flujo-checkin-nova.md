@@ -6,18 +6,20 @@ Flujo `vita-dev-callbot-flujo-checkin-nova` (tipo *Inbound flow*, aunque la llam
 
 | # | Bloque (tipo en el JSON) | Qué hace | Error |
 |---|---|---|---|
-| 1 | **Set voice** (`UpdateContactTextToSpeechVoice`) | Proveedor Amazon, voz **Lupe** (es-US, la única española confirmada con Nova Sonic), estilo **Generative**. | Cierre de error (11) |
-| 2 | **Set language attribute** (`UpdateContactData`) | `es-ES`. **Marcador:** si el bot solo admite es-US, cambia el valor y la locale del bot. | Cierre de error (11) |
-| 3 | **Play prompt** (`MessageParticipant`) | «Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus.» (decisión 9). | Cierre de error |
-| 4 | **Connect assistant** (`CreateWisdomSession`) | Crea la sesión del asistente, necesaria para que el agente exista en la llamada. | Cierre de error |
-| 5 | **Invoke AWS Lambda** `vita-dev-callbot-nova-datos-sesion` | Pasa los datos del mayor al agente (sin parámetros: los handlers no leen `call_id`). Devuelve `ok`, `sin_llamada` o `error`; el flujo sigue con cualquiera. | Sigue a Lex |
-| 6 | **Get customer input** (`ConnectParticipantWithLexBot`) | Bot de Lex con Nova Sonic e intent `AMAZON.QinConnectIntent`. Sin saludo propio. | Cierre de error |
-| 7 | **Check contact attributes** (`Compare`) | Lex, *Session attributes*, clave `Tool`. `emergencia` va al 8; solo `Complete` va a la despedida (10). Cualquier otro valor, sin coincidencia o error: cierre de error (11), que dice el 112 y el 024 (falla cerrado). | Cierre de error |
-| 8 | **Invoke AWS Lambda** `vita-dev-callbot-nova-herramientas` | `accion=emergencia`. Después, un **Check contact attributes** sobre `$.External.resultado`: solo si es `avisado` se va al 9; en otro caso o si la Lambda falla, a un Play prompt con solo el 112 y el 024. | Mensaje sin familia |
-| 9 | **Play prompt** (emergencia, solo si `avisado`) | Texto fijo, de usted: cuelgue y llame ahora al 112; si piensa en hacerse daño, al 024; «Avisamos a su familia». | Cuelga |
-| 10 | **Play prompt** (despedida) | «Gracias por hablar conmigo. Si necesita ayuda urgente, llame al 112. Hasta luego.» | Cuelga |
-| 11 | **Play prompt** (cierre de error) | El mismo texto de error de `flujo-checkin.json`. | Cuelga |
-| 12 | **Disconnect** | Cuelga. | |
+| 0 | **Set logging behavior** (`UpdateFlowLoggingBehavior`) | Activa los logs del flujo en CloudWatch (`/aws/connect/vita-dev-callbot`). Sin este bloque el flujo no deja rastro. | (no admite error) |
+| 1 | **Set voice** (`UpdateContactTextToSpeechVoice`) | Proveedor Amazon, voz **Lupe** (es-US, la única española confirmada con Nova Sonic), estilo **Generative**. | Cierre de error (10) |
+| 2 | **Set language attribute** (`UpdateContactData`) | `es-ES`. **Marcador:** si el bot solo admite es-US, cambia el valor y la locale del bot. | Cierre de error (10) |
+| 3 | **Connect assistant** (`CreateWisdomSession`) | Crea la sesión del asistente, necesaria para que el agente exista en la llamada. | Cierre de error |
+| 4 | **Invoke AWS Lambda** `vita-dev-callbot-nova-datos-sesion` | Pasa los datos del mayor al agente (sin parámetros: los handlers no leen `call_id`). Devuelve `ok`, `sin_llamada` o `error`; el flujo sigue con cualquiera. | Sigue a Lex |
+| 5 | **Get customer input** (`ConnectParticipantWithLexBot`) | Bot de Lex con Nova Sonic e intent `AMAZON.QinConnectIntent`. Su Text es la única locución de Polly antes de Nova: «Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus. ¿Qué tal se encuentra hoy?» (decisión 9). Connect exige Text en este bloque. | Cierre de error |
+| 6 | **Check contact attributes** (`Compare`) | Lex, *Session attributes*, clave `Tool`. `emergencia` va al 7; solo `Complete` va a la despedida (9). Cualquier otro valor, sin coincidencia o error: cierre de error (10), que dice el 112 y el 024 (falla cerrado). | Cierre de error |
+| 7 | **Invoke AWS Lambda** `vita-dev-callbot-nova-herramientas` | `accion=emergencia`. Después, un **Check contact attributes** sobre `$.External.resultado`: solo si es `avisado` se va al 8; en otro caso o si la Lambda falla, a un Play prompt con solo el 112 y el 024. | Mensaje sin familia |
+| 8 | **Play prompt** (emergencia, solo si `avisado`) | Texto fijo, de usted: cuelgue y llame ahora al 112; si piensa en hacerse daño, al 024; «Avisamos a su familia». | Cuelga |
+| 9 | **Play prompt** (despedida) | «Gracias por hablar conmigo. Si necesita ayuda urgente, llame al 112. Hasta luego.» | Cuelga |
+| 10 | **Play prompt** (cierre de error) | El mismo texto de error de `flujo-checkin.json`. | Cuelga |
+| 11 | **Disconnect** | Cuelga. | |
+
+**Subir el flujo desde Windows:** el script `scripts/rellenar_flujo_nova.py` escribe la copia rellena en JSON ASCII (tildes como `\u00e9`), para que `--content file://` no la corrompa. Aun así, pon antes `$env:AWS_CLI_FILE_ENCODING = "UTF-8"`.
 
 ## Marcadores a sustituir al importar
 
