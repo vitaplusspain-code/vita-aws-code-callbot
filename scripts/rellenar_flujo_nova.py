@@ -71,6 +71,14 @@ def rellenar(plantilla: str, arns: Mapping[str, str]) -> str:
     return resultado
 
 
+def a_ascii(texto: str) -> str:
+    """Reserializa el JSON escapando lo no ASCII como \\uXXXX (mismo contenido).
+
+    La AWS CLI en Windows lee ``file://`` con cp1252; en ASCII no se corrompe.
+    """
+    return json.dumps(json.loads(texto), ensure_ascii=True)
+
+
 def salida_por_defecto() -> Path:
     """Ruta de salida por defecto, en el directorio temporal del sistema."""
     return Path(tempfile.gettempdir()) / "flujo-checkin-nova-relleno.json"
@@ -111,7 +119,7 @@ def _ejecutar(args: argparse.Namespace) -> Path:
     salida = comprobar_salida(args.salida)
     texto = rellenar(FLUJO.read_text(encoding="utf-8"), arns)
     try:
-        salida.write_bytes(texto.encode("utf-8"))
+        salida.write_bytes(a_ascii(texto).encode("ascii"))
     except OSError as error:
         raise RellenoError("no se pudo escribir el fichero de salida") from error
     return salida

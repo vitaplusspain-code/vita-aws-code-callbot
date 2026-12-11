@@ -77,6 +77,9 @@ def test_todos_los_bloques_tienen_salida_de_error(acciones: Acciones) -> None:
     for accion in acciones.values():
         if accion["Type"] == "DisconnectParticipant":
             assert accion["Transitions"] == {}
+        elif accion["Type"] == "UpdateFlowLoggingBehavior":
+            # Connect no admite ramas de error en este bloque.
+            assert "Errors" not in accion["Transitions"]
         else:
             assert accion["Transitions"].get("Errors"), accion["Type"]
 
@@ -90,6 +93,7 @@ def test_orden_del_flujo(flujo: dict[str, object], acciones: Acciones) -> None:
             break
         actual = acciones[actual["Transitions"]["NextAction"]]
     assert tipos == [
+        "UpdateFlowLoggingBehavior",
         "UpdateContactTextToSpeechVoice",
         "UpdateContactData",
         "MessageParticipant",
@@ -99,10 +103,27 @@ def test_orden_del_flujo(flujo: dict[str, object], acciones: Acciones) -> None:
     ]
 
 
+def test_la_primera_accion_habilita_los_logs_y_encadena_con_la_voz(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    primera = acciones[flujo["StartAction"]]
+    assert primera["Type"] == "UpdateFlowLoggingBehavior"
+    assert primera["Parameters"] == {"FlowLoggingBehavior": "Enabled"}
+    assert acciones[primera["Transitions"]["NextAction"]]["Type"] == (
+        "UpdateContactTextToSpeechVoice"
+    )
+    assert primera["Identifier"] in flujo["Metadata"]["ActionMetadata"]
+
+
+def _voz(flujo: dict[str, object], acciones: Acciones) -> Accion:
+    primera = acciones[flujo["StartAction"]]
+    return acciones[primera["Transitions"]["NextAction"]]
+
+
 def test_voz_lupe_generative_e_idioma(
     flujo: dict[str, object], acciones: Acciones
 ) -> None:
-    voz = acciones[flujo["StartAction"]]["Parameters"]
+    voz = _voz(flujo, acciones)["Parameters"]
     assert voz["TextToSpeechVoice"] == "Lupe"
     assert voz["TextToSpeechStyle"] == "Generative"
     (datos,) = _de_tipo(acciones, "UpdateContactData")
@@ -218,7 +239,7 @@ def test_tool_desconocido_o_sin_coincidencia_falla_cerrado(
 def test_errores_de_voz_e_idioma_van_al_cierre_de_error(
     flujo: dict[str, object], acciones: Acciones
 ) -> None:
-    voz = acciones[flujo["StartAction"]]
+    voz = _voz(flujo, acciones)
     (idioma,) = _de_tipo(acciones, "UpdateContactData")
     for accion in (voz, idioma):
         (error,) = accion["Transitions"]["Errors"]

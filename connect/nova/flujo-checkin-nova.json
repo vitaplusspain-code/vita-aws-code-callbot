@@ -1,12 +1,18 @@
 {
   "Version": "2019-10-30",
-  "StartAction": "a1f0c2d4-1b3e-4c55-8a01-000000000001",
+  "StartAction": "a1f0c2d4-1b3e-4c55-8a01-00000000001f",
   "Metadata": {
     "EntryPointPosition": {
       "x": 40,
       "y": 40
     },
     "ActionMetadata": {
+      "a1f0c2d4-1b3e-4c55-8a01-00000000001f": {
+        "Position": {
+          "x": 200,
+          "y": -220
+        }
+      },
       "a1f0c2d4-1b3e-4c55-8a01-000000000001": {
         "Position": {
           "x": 200,
@@ -94,6 +100,16 @@
     }
   },
   "Actions": [
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000001f",
+      "Type": "UpdateFlowLoggingBehavior",
+      "Parameters": {
+        "FlowLoggingBehavior": "Enabled"
+      },
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000001"
+      }
+    },
     {
       "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000001",
       "Type": "UpdateContactTextToSpeechVoice",
