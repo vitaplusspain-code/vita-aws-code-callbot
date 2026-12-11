@@ -100,17 +100,25 @@ class TranscripcionesS3:
         return parsear_contact_lens(crudo)
 
     def localizar(self, contacto_id: str, dia: date) -> str:
-        """Clave del análisis más reciente del contacto (ese día o el anterior).
+        """Clave del análisis más reciente del contacto (ese día o el anterior,
+        ruta IVR antes que la normal).
 
         Lanza `ErrorAlmacenamiento` (reintentable) si aún no hay objeto.
         """
+        # Por día: primero la ruta IVR (llamadas solo de bot) y, si está vacía, la
+        # normal. La censurada no tiene ruta IVR verificada: solo la suya.
+        variantes = (False,) if self.censurada else (True, False)
         for atras in range(DIAS_DE_BUSQUEDA):
-            prefijo = prefijo_de_busqueda(
-                contacto_id, dia - timedelta(days=atras), censurada=self.censurada
-            )
-            claves = self._listar(prefijo)
-            if claves:
-                return max(claves)
+            for ivr in variantes:
+                prefijo = prefijo_de_busqueda(
+                    contacto_id,
+                    dia - timedelta(days=atras),
+                    censurada=self.censurada,
+                    ivr=ivr,
+                )
+                claves = self._listar(prefijo)
+                if claves:
+                    return max(claves)
         logger.warning("s3_transcripcion_ausente")
         raise ErrorAlmacenamiento(_MENSAJE_AUSENTE)
 
