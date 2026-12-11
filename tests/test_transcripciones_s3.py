@@ -82,6 +82,7 @@ def test_localiza_el_objeto_mas_reciente_del_dia() -> None:
     antigua = f"{prefijo}2026-11-29T10:00:00Z.json"
     nueva = f"{prefijo}2026-11-29T10:30:00Z.json"
     with Stubber(cliente) as stubber:
+        stubber.add_response("list_objects_v2", {"KeyCount": 0})  # IVR vacío
         stubber.add_response(
             "list_objects_v2",
             {"Contents": [{"Key": nueva}, {"Key": antigua}]},
@@ -97,7 +98,8 @@ def test_si_no_esta_ese_dia_prueba_el_anterior() -> None:
     cliente = _cliente()
     ayer = f"Analysis/Voice/2026/11/28/{ID}_analysis_2026-11-28T23:59:00Z.json"
     with Stubber(cliente) as stubber:
-        stubber.add_response("list_objects_v2", {"KeyCount": 0})
+        for _ in range(3):  # IVR y normal de hoy, IVR de ayer
+            stubber.add_response("list_objects_v2", {"KeyCount": 0})
         stubber.add_response("list_objects_v2", {"Contents": [{"Key": ayer}]})
 
         clave = TranscripcionesS3(cliente, BUCKET).localizar(ID, date(2026, 11, 29))
@@ -108,11 +110,85 @@ def test_si_no_esta_ese_dia_prueba_el_anterior() -> None:
 def test_si_no_hay_objeto_el_error_es_reintentable() -> None:
     cliente = _cliente()
     with Stubber(cliente) as stubber:
-        stubber.add_response("list_objects_v2", {"KeyCount": 0})
-        stubber.add_response("list_objects_v2", {"KeyCount": 0})
+        for _ in range(4):
+            stubber.add_response("list_objects_v2", {"KeyCount": 0})
 
         with pytest.raises(ErrorAlmacenamiento):
             TranscripcionesS3(cliente, BUCKET).localizar(ID, date(2026, 11, 29))
+
+
+def test_localiza_en_la_ruta_ivr_antes_que_en_la_normal() -> None:
+    cliente = _cliente()
+    prefijo = f"Analysis/Voice/ivr/2026/11/29/{ID}_analysis_"
+    ivr = f"{prefijo}2026-11-29T10:00:00Z.json"
+    with Stubber(cliente) as stubber:
+        stubber.add_response(
+            "list_objects_v2",
+            {"Contents": [{"Key": ivr}]},
+            {"Bucket": BUCKET, "Prefix": prefijo},
+        )
+
+        clave = TranscripcionesS3(cliente, BUCKET).localizar(ID, date(2026, 11, 29))
+
+        stubber.assert_no_pending_responses()
+    assert clave == ivr
+
+
+def test_si_ivr_esta_vacio_cae_a_la_ruta_normal() -> None:
+    cliente = _cliente()
+    ivr = f"Analysis/Voice/ivr/2026/11/29/{ID}_analysis_"
+    normal = f"Analysis/Voice/2026/11/29/{ID}_analysis_"
+    clave_normal = f"{normal}2026-11-29T10:00:00Z.json"
+    with Stubber(cliente) as stubber:
+        stubber.add_response(
+            "list_objects_v2", {"KeyCount": 0}, {"Bucket": BUCKET, "Prefix": ivr}
+        )
+        stubber.add_response(
+            "list_objects_v2",
+            {"Contents": [{"Key": clave_normal}]},
+            {"Bucket": BUCKET, "Prefix": normal},
+        )
+
+        clave = TranscripcionesS3(cliente, BUCKET).localizar(ID, date(2026, 11, 29))
+
+    assert clave == clave_normal
+
+
+def test_el_dia_anterior_tambien_prueba_primero_ivr() -> None:
+    cliente = _cliente()
+    ivr_ayer = f"Analysis/Voice/ivr/2026/11/28/{ID}_analysis_"
+    clave_ayer = f"{ivr_ayer}2026-11-28T23:59:00Z.json"
+    with Stubber(cliente) as stubber:
+        stubber.add_response("list_objects_v2", {"KeyCount": 0})
+        stubber.add_response("list_objects_v2", {"KeyCount": 0})
+        stubber.add_response(
+            "list_objects_v2",
+            {"Contents": [{"Key": clave_ayer}]},
+            {"Bucket": BUCKET, "Prefix": ivr_ayer},
+        )
+
+        clave = TranscripcionesS3(cliente, BUCKET).localizar(ID, date(2026, 11, 29))
+
+    assert clave == clave_ayer
+
+
+def test_censurada_no_busca_en_ivr() -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        for prefijo in (
+            f"Analysis/Voice/Redacted/2026/11/29/{ID}_analysis_redacted_",
+            f"Analysis/Voice/Redacted/2026/11/28/{ID}_analysis_redacted_",
+        ):
+            stubber.add_response(
+                "list_objects_v2",
+                {"KeyCount": 0},
+                {"Bucket": BUCKET, "Prefix": prefijo},
+            )
+
+        with pytest.raises(ErrorAlmacenamiento):
+            TranscripcionesS3(cliente, BUCKET, censurada=True).localizar(
+                ID, date(2026, 11, 29)
+            )
 
 
 def test_localizar_censurada_usa_el_prefijo_redacted() -> None:
