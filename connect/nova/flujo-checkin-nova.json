@@ -186,7 +186,7 @@
       "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000006",
       "Type": "ConnectParticipantWithLexBot",
       "Parameters": {
-        "Text": "",
+        "Text": "¿Qué tal se encuentra hoy?",
         "LexV2Bot": {
           "AliasArn": "SUSTITUIR_ARN_ALIAS_BOT_NOVA"
         },
@@ -230,6 +230,7 @@
         "ComparisonValue": "$.Lex.SessionAttributes.Tool"
       },
       "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
         "Conditions": [
           {
             "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000008",
@@ -254,10 +255,6 @@
           {
             "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
             "ErrorType": "NoMatchingCondition"
-          },
-          {
-            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
-            "ErrorType": "NoMatchingError"
           }
         ]
       }
@@ -347,6 +344,7 @@
         "ComparisonValue": "$.External.resultado"
       },
       "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
         "Conditions": [
           {
             "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
@@ -362,10 +360,6 @@
           {
             "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
             "ErrorType": "NoMatchingCondition"
-          },
-          {
-            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
-            "ErrorType": "NoMatchingError"
           }
         ]
       }

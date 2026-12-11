@@ -13,6 +13,7 @@ ACTUAL = RAIZ / "connect" / "flujo-checkin.json"
 GUIA = RAIZ / "connect" / "nova" / "flujo-checkin-nova.md"
 
 IDENTIFICACION = "Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus."
+APERTURA = "¿Qué tal se encuentra hoy?"
 LAMBDAS = {
     "SUSTITUIR_ARN_LAMBDA_NOVA_DATOS_SESION": "vita-dev-callbot-nova-datos-sesion",
     "SUSTITUIR_ARN_LAMBDA_NOVA_HERRAMIENTAS": "vita-dev-callbot-nova-herramientas",
@@ -83,8 +84,10 @@ def test_todos_los_bloques_tienen_salida_de_error(acciones: Acciones) -> None:
 def test_orden_del_flujo(flujo: dict[str, object], acciones: Acciones) -> None:
     tipos = []
     actual = acciones[flujo["StartAction"]]
-    while "NextAction" in actual["Transitions"]:
+    while True:
         tipos.append(actual["Type"])
+        if actual["Type"] == "ConnectParticipantWithLexBot":
+            break
         actual = acciones[actual["Transitions"]["NextAction"]]
     assert tipos == [
         "UpdateContactTextToSpeechVoice",
@@ -117,6 +120,23 @@ def test_lex_usa_qinconnectintent_y_marcador_de_alias(acciones: Acciones) -> Non
         o for c in lex["Transitions"]["Conditions"] for o in c["Condition"]["Operands"]
     ]
     assert operandos == ["AMAZON.QinConnectIntent"]
+
+
+def test_lex_abre_la_conversacion_con_una_pregunta(acciones: Acciones) -> None:
+    # Connect exige Text, SSML, PromptId, Media o LexInitializationData.
+    (lex,) = _de_tipo(acciones, "ConnectParticipantWithLexBot")
+    assert lex["Parameters"]["Text"] == APERTURA
+
+
+def test_los_compare_tienen_salida_por_defecto_y_solo_no_matching_condition(
+    acciones: Acciones,
+) -> None:
+    # Connect rechaza NoMatchingError en Compare y exige Transitions.NextAction.
+    for compare in _de_tipo(acciones, "Compare"):
+        transiciones = compare["Transitions"]
+        (error,) = transiciones["Errors"]
+        assert error["ErrorType"] == "NoMatchingCondition"
+        assert transiciones["NextAction"] == error["NextAction"]
 
 
 def _compare(acciones: Acciones, valor: str) -> Accion:
@@ -187,8 +207,8 @@ def test_tool_desconocido_o_sin_coincidencia_falla_cerrado(
     errores = {
         e["ErrorType"]: e["NextAction"] for e in compare["Transitions"]["Errors"]
     }
-    assert set(errores) == {"NoMatchingCondition", "NoMatchingError"}
-    assert len(set(errores.values())) == 1
+    assert set(errores) == {"NoMatchingCondition"}
+    assert compare["Transitions"]["NextAction"] == errores["NoMatchingCondition"]
     texto, _ = _texto_y_siguiente(acciones, errores["NoMatchingCondition"])
     assert texto in _textos_de_error_actual()
     assert "112" in texto
