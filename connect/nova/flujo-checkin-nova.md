@@ -7,6 +7,7 @@ Flujo `vita-dev-callbot-flujo-checkin-nova` (tipo *Inbound flow*, aunque la llam
 | # | Bloque (tipo en el JSON) | Qué hace | Error |
 |---|---|---|---|
 | 0 | **Set logging behavior** (`UpdateFlowLoggingBehavior`) | Activa los logs del flujo en CloudWatch (`/aws/connect/vita-dev-callbot`). Sin este bloque el flujo no deja rastro. | (no admite error) |
+| 0b | **Set recording and analytics behavior** (`UpdateContactRecordingAndAnalyticsBehavior`) | Graba la parte automatizada (`IVRRecordingBehavior`, toda la llamada es con el bot) y activa la analítica de Contact Lens de interacción automatizada en `es-ES`, con sentimiento y resumen. Exportado del editor de Connect el 11/12. Las grabaciones van a `CallRecordings/` y las transcripciones a `Analysis/`. | Sigue a la voz (la llamada no depende de la grabación) |
 | 1 | **Set voice** (`UpdateContactTextToSpeechVoice`) | Proveedor Amazon, voz **Lupe** (es-US, la única española confirmada con Nova Sonic), estilo **Generative**. | Cierre de error (10) |
 | 2 | **Set language attribute** (`UpdateContactData`) | `es-ES`. **Marcador:** si el bot solo admite es-US, cambia el valor y la locale del bot. | Cierre de error (10) |
 | 3 | **Connect assistant** (`CreateWisdomSession`) | Crea la sesión del asistente, necesaria para que el agente exista en la llamada. | Cierre de error |
