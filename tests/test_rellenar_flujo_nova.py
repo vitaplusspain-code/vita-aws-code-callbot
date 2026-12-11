@@ -193,3 +193,29 @@ def test_main_sin_argumentos_obligatorios_sale_con_error() -> None:
         rf.main([])
 
     assert salida.value.code != 0
+
+
+def test_main_escribe_json_ascii_puro_con_el_mismo_contenido(
+    tmp_path: Path,
+) -> None:
+    salida = tmp_path / "relleno.json"
+
+    codigo = rf.main(_args(salida))
+
+    crudo = salida.read_bytes()
+    assert codigo == 0
+    assert crudo.isascii()
+    texto = crudo.decode("ascii")
+    assert "daño" not in texto
+    datos = json.loads(texto)
+    decodificado = json.dumps(datos, ensure_ascii=False)
+    assert "daño" in decodificado
+    assert "¿Qué tal se encuentra hoy?" in decodificado
+    assert datos == json.loads(rf.rellenar(PLANTILLA, ARNS))
+
+
+def test_escribir_ascii_sobrevive_a_cp1252_sin_corromperse() -> None:
+    texto = rf.a_ascii('{"a": "daño ¿Qué?"}')
+
+    assert texto.isascii()
+    assert json.loads(texto.encode("cp1252").decode("cp1252")) == {"a": "daño ¿Qué?"}
