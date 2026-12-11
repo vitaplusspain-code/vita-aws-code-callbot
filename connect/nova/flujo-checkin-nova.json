@@ -25,12 +25,6 @@
           "y": 40
         }
       },
-      "a1f0c2d4-1b3e-4c55-8a01-000000000003": {
-        "Position": {
-          "x": 720,
-          "y": 40
-        }
-      },
       "a1f0c2d4-1b3e-4c55-8a01-000000000004": {
         "Position": {
           "x": 980,
@@ -135,22 +129,6 @@
         "LanguageCode": "es-ES"
       },
       "Transitions": {
-        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000003",
-        "Errors": [
-          {
-            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
-            "ErrorType": "NoMatchingError"
-          }
-        ]
-      }
-    },
-    {
-      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000003",
-      "Type": "MessageParticipant",
-      "Parameters": {
-        "Text": "Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus."
-      },
-      "Transitions": {
         "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000004",
         "Errors": [
           {
@@ -202,7 +180,7 @@
       "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000006",
       "Type": "ConnectParticipantWithLexBot",
       "Parameters": {
-        "Text": "¿Qué tal se encuentra hoy?",
+        "Text": "Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus. ¿Qué tal se encuentra hoy?",
         "LexV2Bot": {
           "AliasArn": "SUSTITUIR_ARN_ALIAS_BOT_NOVA"
         },

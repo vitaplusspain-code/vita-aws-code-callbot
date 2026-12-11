@@ -13,7 +13,7 @@ ACTUAL = RAIZ / "connect" / "flujo-checkin.json"
 GUIA = RAIZ / "connect" / "nova" / "flujo-checkin-nova.md"
 
 IDENTIFICACION = "Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus."
-APERTURA = "¿Qué tal se encuentra hoy?"
+APERTURA = f"{IDENTIFICACION} ¿Qué tal se encuentra hoy?"
 LAMBDAS = {
     "SUSTITUIR_ARN_LAMBDA_NOVA_DATOS_SESION": "vita-dev-callbot-nova-datos-sesion",
     "SUSTITUIR_ARN_LAMBDA_NOVA_HERRAMIENTAS": "vita-dev-callbot-nova-herramientas",
@@ -96,7 +96,6 @@ def test_orden_del_flujo(flujo: dict[str, object], acciones: Acciones) -> None:
         "UpdateFlowLoggingBehavior",
         "UpdateContactTextToSpeechVoice",
         "UpdateContactData",
-        "MessageParticipant",
         "CreateWisdomSession",
         "InvokeLambdaFunction",
         "ConnectParticipantWithLexBot",
@@ -130,8 +129,25 @@ def test_voz_lupe_generative_e_idioma(
     assert datos["Parameters"] == {"LanguageCode": "es-ES"}
 
 
-def test_aparece_la_identificacion_de_vita(acciones: Acciones) -> None:
-    assert IDENTIFICACION in _textos(acciones)
+def test_la_identificacion_de_vita_va_en_la_apertura_de_lex(
+    acciones: Acciones,
+) -> None:
+    (lex,) = _de_tipo(acciones, "ConnectParticipantWithLexBot")
+    assert "asistente de inteligencia artificial" in lex["Parameters"]["Text"]
+    assert lex["Parameters"]["Text"].startswith(IDENTIFICACION)
+
+
+def test_una_sola_locucion_antes_de_lex(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    actual = acciones[flujo["StartAction"]]
+    while actual["Type"] != "ConnectParticipantWithLexBot":
+        assert actual["Type"] != "MessageParticipant"
+        actual = acciones[actual["Transitions"]["NextAction"]]
+    for accion in acciones.values():
+        for destino in _destinos(accion):
+            assert destino in acciones
+    assert set(flujo["Metadata"]["ActionMetadata"]) <= set(acciones)
 
 
 def test_lex_usa_qinconnectintent_y_marcador_de_alias(acciones: Acciones) -> None:
