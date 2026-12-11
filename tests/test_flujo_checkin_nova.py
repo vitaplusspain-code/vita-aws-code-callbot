@@ -94,6 +94,7 @@ def test_orden_del_flujo(flujo: dict[str, object], acciones: Acciones) -> None:
         actual = acciones[actual["Transitions"]["NextAction"]]
     assert tipos == [
         "UpdateFlowLoggingBehavior",
+        "UpdateContactRecordingAndAnalyticsBehavior",
         "UpdateContactTextToSpeechVoice",
         "UpdateContactData",
         "CreateWisdomSession",
@@ -102,21 +103,49 @@ def test_orden_del_flujo(flujo: dict[str, object], acciones: Acciones) -> None:
     ]
 
 
-def test_la_primera_accion_habilita_los_logs_y_encadena_con_la_voz(
+def test_la_primera_accion_habilita_los_logs_y_encadena_con_la_grabacion(
     flujo: dict[str, object], acciones: Acciones
 ) -> None:
     primera = acciones[flujo["StartAction"]]
     assert primera["Type"] == "UpdateFlowLoggingBehavior"
     assert primera["Parameters"] == {"FlowLoggingBehavior": "Enabled"}
     assert acciones[primera["Transitions"]["NextAction"]]["Type"] == (
-        "UpdateContactTextToSpeechVoice"
+        "UpdateContactRecordingAndAnalyticsBehavior"
     )
     assert primera["Identifier"] in flujo["Metadata"]["ActionMetadata"]
 
 
-def _voz(flujo: dict[str, object], acciones: Acciones) -> Accion:
+def _grabacion(flujo: dict[str, object], acciones: Acciones) -> Accion:
     primera = acciones[flujo["StartAction"]]
     return acciones[primera["Transitions"]["NextAction"]]
+
+
+def test_graba_y_analiza_la_parte_automatizada_en_espanol(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    grabacion = _grabacion(flujo, acciones)
+    voz = grabacion["Parameters"]["VoiceBehavior"]
+    assert voz["VoiceRecordingBehavior"]["IVRRecordingBehavior"] == "Enabled"
+    analitica = voz["VoiceAnalyticsBehavior"]
+    assert analitica["Enabled"] == "True"
+    assert analitica["AnalyticsLanguages"] == ["es-ES"]
+    assert analitica["AnalyticsModes"] == ["AutomatedInteraction"]
+    assert grabacion["Identifier"] in flujo["Metadata"]["ActionMetadata"]
+
+
+def test_si_la_grabacion_falla_la_llamada_sigue_con_la_voz(
+    flujo: dict[str, object], acciones: Acciones
+) -> None:
+    grabacion = _grabacion(flujo, acciones)
+    destinos = set(_destinos(grabacion))
+    assert len(destinos) == 1
+    assert acciones[destinos.pop()]["Type"] == "UpdateContactTextToSpeechVoice"
+    errores = {e["ErrorType"] for e in grabacion["Transitions"]["Errors"]}
+    assert errores == {"NoMatchingError", "ChannelMismatch"}
+
+
+def _voz(flujo: dict[str, object], acciones: Acciones) -> Accion:
+    return acciones[_grabacion(flujo, acciones)["Transitions"]["NextAction"]]
 
 
 def test_voz_lupe_generative_e_idioma(

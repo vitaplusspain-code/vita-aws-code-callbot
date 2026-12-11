@@ -13,6 +13,12 @@
           "y": -220
         }
       },
+      "a1f0c2d4-1b3e-4c55-8a01-00000000002f": {
+        "Position": {
+          "x": 200,
+          "y": -90
+        }
+      },
       "a1f0c2d4-1b3e-4c55-8a01-000000000001": {
         "Position": {
           "x": 200,
@@ -101,7 +107,52 @@
         "FlowLoggingBehavior": "Enabled"
       },
       "Transitions": {
-        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000001"
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000002f"
+      }
+    },
+    {
+      "Parameters": {
+        "VoiceBehavior": {
+          "VoiceRecordingBehavior": {
+            "RecordedParticipants": [],
+            "IVRRecordingBehavior": "Enabled"
+          },
+          "VoiceAnalyticsBehavior": {
+            "Enabled": "True",
+            "AnalyticsLanguages": [
+              "es-ES"
+            ],
+            "AnalyticsModes": [
+              "AutomatedInteraction"
+            ],
+            "ConversationalAnalyticsRedactionConfiguration": {
+              "Enabled": "False"
+            },
+            "SentimentConfiguration": {
+              "Enabled": "True"
+            },
+            "SummaryConfiguration": {
+              "SummaryModes": [
+                "AutomatedInteraction"
+              ]
+            }
+          }
+        }
+      },
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-00000000002f",
+      "Type": "UpdateContactRecordingAndAnalyticsBehavior",
+      "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000001",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000001",
+            "ErrorType": "NoMatchingError"
+          },
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000001",
+            "ErrorType": "ChannelMismatch"
+          }
+        ]
       }
     },
     {
