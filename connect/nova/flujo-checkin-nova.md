@@ -11,6 +11,7 @@ Flujo `vita-dev-callbot-flujo-checkin-nova` (tipo *Inbound flow*, aunque la llam
 | 1 | **Set voice** (`UpdateContactTextToSpeechVoice`) | Proveedor Amazon, voz **Lupe** (es-US, la única española confirmada con Nova Sonic), estilo **Generative**. | Cierre de error (10) |
 | 2 | **Set language attribute** (`UpdateContactData`) | `es-ES`. **Marcador:** si el bot solo admite es-US, cambia el valor y la locale del bot. | Cierre de error (10) |
 | 3 | **Connect assistant** (`CreateWisdomSession`) | Crea la sesión del asistente, necesaria para que el agente exista en la llamada. | Cierre de error |
+| 3b | **Set contact attributes** (`UpdateContactData`) | `WisdomSessionArn = $.Wisdom.SessionArn`. Pasa a Lex la sesión de Q in Connect; sin él, Lex falla con «needs active session for Q In Connect». Lo añade el editor de Connect al guardar el bloque 3 (comprobado el 14/12 exportando el flujo). | Cierre de error |
 | 4 | **Invoke AWS Lambda** `vita-dev-callbot-nova-datos-sesion` | Pasa los datos del mayor al agente (sin parámetros: los handlers no leen `call_id`). Devuelve `ok`, `sin_llamada` o `error`; el flujo sigue con cualquiera. Connect la espera **3 s como mucho**: si Aurora tarda (dormida), Nova saluda sin el nombre antes que dejar silencio al descolgar. | Sigue a Lex |
 | 5 | **Get customer input** (`ConnectParticipantWithLexBot`) | Bot de Lex con Nova Sonic e intent `AMAZON.QinConnectIntent`. Su Text es la única locución de Polly antes de Nova: «Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus. ¿Qué tal se encuentra hoy?» (decisión 9). Connect exige Text en este bloque. | Cierre de error |
 | 6 | **Check contact attributes** (`Compare`) | Lex, *Session attributes*, clave `Tool`. `emergencia` va al 7; solo `Complete` va a la despedida (9). Cualquier otro valor, sin coincidencia o error: cierre de error (10), que dice el 112 y el 024 (falla cerrado). | Cierre de error |
@@ -41,8 +42,8 @@ Sustituye en una **copia local** (`connect/nova/flujo-checkin-nova.local.json`, 
 
 ## Lo que NO consta en la documentación (revisar al importar)
 
-- **Formato exacto del bloque del asistente (Wisdom).** Se usó `CreateWisdomSession` con `WisdomAssistantArn` por analogía; no está verificado. Si lo rechaza, crea el bloque **Connect assistant** a mano y vuelve a exportar.
-- **Formato de `AMAZON.QinConnectIntent`** en `ConnectParticipantWithLexBot`: aquí va como condición `Equals` sobre el intent; revísalo.
+- **Bloque del asistente:** `CreateWisdomSession` con `WisdomAssistantArn` es correcto (devguide de Connect). Necesita detrás el bloque 3b con la sesión.
+- **Condición de Lex:** Connect compara con el **nombre** del intent (`ConversacionNova`), no con su tipo (`AMAZON.QinConnectIntent`). Si el nombre cambia, la salida por defecto también va a las herramientas, no al cierre de error.
 - **Voz:** `TextToSpeechEngine = generative` y `TextToSpeechStyle = Generative` son suposición (el flujo actual solo usa `neural` y `None`).
 - **Idioma es-ES** con Nova Sonic: Lupe es es-US y no hay voz es-ES.
 - **Atributo `Tool`** (`$.Lex.SessionAttributes.Tool`): comprueba que llega al flujo.

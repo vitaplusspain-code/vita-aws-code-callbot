@@ -19,6 +19,9 @@ LAMBDAS = {
     "SUSTITUIR_ARN_LAMBDA_NOVA_HERRAMIENTAS": "vita-dev-callbot-nova-herramientas",
 }
 
+INTENT_NOVA = "ConversacionNova"
+CIERRE_ERROR = "a1f0c2d4-1b3e-4c55-8a01-00000000000b"
+
 Accion = dict[str, object]
 Acciones = dict[str, Accion]
 
@@ -98,6 +101,7 @@ def test_orden_del_flujo(flujo: dict[str, object], acciones: Acciones) -> None:
         "UpdateContactTextToSpeechVoice",
         "UpdateContactData",
         "CreateWisdomSession",
+        "UpdateContactData",
         "InvokeLambdaFunction",
         "ConnectParticipantWithLexBot",
     ]
@@ -148,14 +152,22 @@ def _voz(flujo: dict[str, object], acciones: Acciones) -> Accion:
     return acciones[_grabacion(flujo, acciones)["Transitions"]["NextAction"]]
 
 
+def _idioma(acciones: Acciones) -> Accion:
+    (idioma,) = [
+        a
+        for a in _de_tipo(acciones, "UpdateContactData")
+        if "LanguageCode" in a["Parameters"]
+    ]
+    return idioma
+
+
 def test_voz_lupe_generative_e_idioma(
     flujo: dict[str, object], acciones: Acciones
 ) -> None:
     voz = _voz(flujo, acciones)["Parameters"]
     assert voz["TextToSpeechVoice"] == "Lupe"
     assert voz["TextToSpeechStyle"] == "Generative"
-    (datos,) = _de_tipo(acciones, "UpdateContactData")
-    assert datos["Parameters"] == {"LanguageCode": "es-ES"}
+    assert _idioma(acciones)["Parameters"] == {"LanguageCode": "es-ES"}
 
 
 def test_la_identificacion_de_vita_va_en_la_apertura_de_lex(
@@ -185,7 +197,30 @@ def test_lex_usa_qinconnectintent_y_marcador_de_alias(acciones: Acciones) -> Non
     operandos = [
         o for c in lex["Transitions"]["Conditions"] for o in c["Condition"]["Operands"]
     ]
-    assert operandos == ["AMAZON.QinConnectIntent"]
+    assert operandos == [INTENT_NOVA]
+
+
+def test_tras_el_asistente_la_sesion_pasa_al_contacto(acciones: Acciones) -> None:
+    # Sin esto, Lex responde «needs active session for Q In Connect»: el editor
+    # de Connect añade este bloque al guardar el Connect assistant (14/12).
+    (asistente,) = _de_tipo(acciones, "CreateWisdomSession")
+    sesion = acciones[asistente["Transitions"]["NextAction"]]
+    assert sesion["Type"] == "UpdateContactData"
+    assert sesion["Parameters"] == {"WisdomSessionArn": "$.Wisdom.SessionArn"}
+    assert acciones[sesion["Transitions"]["NextAction"]]["Type"] == (
+        "InvokeLambdaFunction"
+    )
+    assert _destinos(sesion)[1:] == [CIERRE_ERROR]
+
+
+def test_lex_sin_coincidencia_de_intent_sigue_a_las_herramientas(
+    acciones: Acciones,
+) -> None:
+    # Lex devuelve el NOMBRE del intent; si cambia, Default no debe ir al error.
+    (lex,) = _de_tipo(acciones, "ConnectParticipantWithLexBot")
+    (condicion,) = lex["Transitions"]["Conditions"]
+    assert lex["Transitions"]["NextAction"] == condicion["NextAction"]
+    assert acciones[condicion["NextAction"]]["Type"] == "Compare"
 
 
 def test_lex_abre_la_conversacion_con_una_pregunta(acciones: Acciones) -> None:
@@ -285,8 +320,7 @@ def test_errores_de_voz_e_idioma_van_al_cierre_de_error(
     flujo: dict[str, object], acciones: Acciones
 ) -> None:
     voz = _voz(flujo, acciones)
-    (idioma,) = _de_tipo(acciones, "UpdateContactData")
-    for accion in (voz, idioma):
+    for accion in (voz, _idioma(acciones)):
         (error,) = accion["Transitions"]["Errors"]
         texto, _ = _texto_y_siguiente(acciones, error["NextAction"])
         assert texto in _textos_de_error_actual()

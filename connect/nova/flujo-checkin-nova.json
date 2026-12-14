@@ -37,6 +37,12 @@
           "y": 40
         }
       },
+      "a1f0c2d4-1b3e-4c55-8a01-000000000010": {
+        "Position": {
+          "x": 1110,
+          "y": 260
+        }
+      },
       "a1f0c2d4-1b3e-4c55-8a01-000000000005": {
         "Position": {
           "x": 1240,
@@ -196,6 +202,22 @@
         "WisdomAssistantArn": "SUSTITUIR_ARN_ASISTENTE_WISDOM"
       },
       "Transitions": {
+        "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000010",
+        "Errors": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000b",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000010",
+      "Type": "UpdateContactData",
+      "Parameters": {
+        "WisdomSessionArn": "$.Wisdom.SessionArn"
+      },
+      "Transitions": {
         "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000005",
         "Errors": [
           {
@@ -247,7 +269,7 @@
             "Condition": {
               "Operator": "Equals",
               "Operands": [
-                "AMAZON.QinConnectIntent"
+                "ConversacionNova"
               ]
             }
           }
