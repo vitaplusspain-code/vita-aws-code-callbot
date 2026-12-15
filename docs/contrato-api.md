@@ -7,7 +7,7 @@ Hay dos formas de cuerpo. La de producción (la que debe usar el backend de Vita
 ## Petición
 
 ```http
-POST https://<api-id>.execute-api.eu-central-1.amazonaws.com/<stage>/avisos
+POST https://<api-id>.execute-api.eu-west-1.amazonaws.com/<stage>/avisos
 Content-Type: application/json
 x-api-key: <clave>
 
