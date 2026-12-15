@@ -273,10 +273,16 @@ def test_emergencia_invoca_la_lambda_y_decide_si_avisa_a_la_familia(
 
     avisado = _compare(acciones, "$.External.resultado")
     assert herramienta["Transitions"]["NextAction"] == avisado["Identifier"]
-    assert set(_por_valor(avisado)) == {"avisado"}
+    assert set(_por_valor(avisado)) == {"en_curso", "avisado"}
+    # `avisado` ya no se devuelve, pero el flujo lo sigue aceptando.
+    assert len(set(_por_valor(avisado).values())) == 1
 
-    con_familia, fin = _texto_y_siguiente(acciones, _por_valor(avisado)["avisado"])
-    assert "Avisamos a su familia" in con_familia
+    con_familia, fin = _texto_y_siguiente(acciones, _por_valor(avisado)["en_curso"])
+    assert con_familia == (
+        "Estamos avisando a su familia. Llame ahora al 112. "
+        "Si piensa en hacerse daño, llame al 024. Hasta luego."
+    )
+    assert "Avisamos" not in con_familia
     assert acciones[fin]["Type"] == "DisconnectParticipant"
 
     # Cualquier otro resultado y los errores: solo el 112 y el 024.
@@ -290,6 +296,19 @@ def test_emergencia_invoca_la_lambda_y_decide_si_avisa_a_la_familia(
         assert "112" in texto
         assert "024" in texto
         assert "llame" in texto  # de usted
+
+
+def test_sin_resultado_conocido_la_salida_por_defecto_acaba_en_el_112(
+    acciones: Acciones,
+) -> None:
+    compare = _compare(acciones, "$.External.resultado")
+    por_defecto = compare["Transitions"]["NextAction"]
+    sin_coincidencia = compare["Transitions"]["Errors"][0]["NextAction"]
+
+    assert por_defecto == sin_coincidencia
+    assert por_defecto not in _por_valor(compare).values()
+    texto, _ = _texto_y_siguiente(acciones, por_defecto)
+    assert "112" in texto and "familia" not in texto
 
 
 def test_complete_va_a_la_despedida_con_el_112(acciones: Acciones) -> None:
@@ -408,3 +427,59 @@ def test_la_emergencia_sigue_esperando_8_segundos(acciones: Acciones) -> None:
     # El aviso a la familia necesita su respuesta: no se recorta.
     herramientas = _lambda(acciones, "SUSTITUIR_ARN_LAMBDA_NOVA_HERRAMIENTAS")
     assert herramientas["Parameters"]["InvocationTimeLimitSeconds"] == "8"
+
+
+FRASE_AVISANDO = "Estamos avisando a su familia"
+
+
+def _ramas(compare: Accion) -> dict[str, str]:
+    """Rama (valor, `defecto` o tipo de error) -> identificador de destino."""
+    transiciones = compare["Transitions"]
+    destinos = {"defecto": transiciones["NextAction"]}
+    destinos.update(_por_valor(compare))
+    for error in transiciones["Errors"]:
+        destinos[error["ErrorType"]] = error["NextAction"]
+    return destinos
+
+
+def test_solo_en_curso_y_avisado_dicen_que_se_esta_avisando(
+    acciones: Acciones,
+) -> None:
+    herramienta = _compare(acciones, "$.External.resultado")
+    tool = _compare(acciones, "$.Lex.SessionAttributes.Tool")
+    lambda_herramientas = acciones[_por_valor(tool)["emergencia"]]
+    destinos = _ramas(herramienta)
+    # La Lambda que falla (error, timeout) tambien cuenta como rama.
+    for error in lambda_herramientas["Transitions"]["Errors"]:
+        destinos["lambda_" + error["ErrorType"]] = error["NextAction"]
+
+    for rama, destino in destinos.items():
+        texto, _ = _texto_y_siguiente(acciones, destino)
+        if rama in ("en_curso", "avisado"):
+            assert texto.startswith(FRASE_AVISANDO), rama
+        else:
+            assert FRASE_AVISANDO not in texto and "familia" not in texto, rama
+            # Sin condiciones: no «si es grave», ni «si necesita».
+            assert texto.startswith("Por favor, cuelgue y llame ahora al 112."), rama
+            assert "024" in texto, rama
+    # Los valores `error` y `no_aplica` no tienen rama propia: caen al defecto.
+    assert not {"error", "no_aplica"} & set(destinos)
+
+
+def test_ninguna_rama_de_tool_dice_que_se_esta_avisando(acciones: Acciones) -> None:
+    tool = _compare(acciones, "$.Lex.SessionAttributes.Tool")
+
+    for rama, destino in _ramas(tool).items():
+        if rama == "emergencia":
+            continue  # va a la Lambda, no a una locucion
+        texto, _ = _texto_y_siguiente(acciones, destino)
+        assert FRASE_AVISANDO not in texto, rama
+        assert "112" in texto, rama
+
+
+def test_el_md_usa_los_identificadores_del_json(acciones: Acciones) -> None:
+    guia = GUIA.read_text(encoding="utf-8")
+
+    sufijos = {identificador[-2:] for identificador in acciones}
+    for sufijo in sufijos:
+        assert f"| {sufijo} |" in guia, sufijo

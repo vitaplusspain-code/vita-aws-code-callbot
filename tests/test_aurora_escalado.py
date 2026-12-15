@@ -570,3 +570,19 @@ def test_el_adaptador_hereda_la_lectura_del_contacto_principal() -> None:
         )
 
         assert _adaptador(cliente).contacto_principal(PERSON_ID) == DESTINATARIO
+
+
+def test_los_intentos_cuentan_los_que_llegaron_a_tener_contacto() -> None:
+    fila = {"total": 2, "fallidos": 2, "ultimo": 2, "con_contacto": 1}
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(stubber, modulo.SQL_INTENTOS_AVISO, PARAMS_INTENTOS, [fila])
+
+        intentos = _adaptador(cliente).intentos_aviso(ALERT_ID, CONTACTO_ID)
+
+    assert intentos == IntentosAviso(2, 2, 2, 1)
+
+
+def test_el_conteo_con_contacto_solo_cuenta_filas_con_connect_contact_id() -> None:
+    for sql in (modulo.SQL_INTENTOS_AVISO, modulo.SQL_INTENTOS_AVISO_CHECKIN):
+        assert "FILTER (WHERE connect_contact_id IS NOT NULL) AS con_contacto" in sql

@@ -3,16 +3,20 @@
 Dos formas de invocación, un mismo servicio:
 
 - **Flujo de Connect**, tras la herramienta Return to Control «emergencia»
-  (`Parameters.accion = emergencia`): escala con el motivo `riesgo` (E1, urgente)
-  la llamada del `ContactId`. Devuelve `{"resultado": ...}` (solo cadenas).
+  (`Parameters.accion = emergencia`): encola el escalado con el motivo `riesgo`
+  (E1, urgente) para el `ContactId`. Devuelve `{"resultado": ...}` (solo cadenas).
 - **Herramienta MCP «escalar»** (Gateway MCP): argumentos `motivo` y `llamada`
   (el `connect_contact_id`, clave `contacto` de los datos de sesión). Devuelve
   un texto corto para el modelo.
 
-El resultado es `avisado`, `no_aplica` o `error`; nunca lanza ni lleva datos
-personales. `call_id` sale de la base (check-in en curso de ese contacto), nunca
-del evento. Solo escala con `LLAMADAS_ACTIVAS=true`. Variables de entorno:
-`DB_*`, `CONNECT_*`, `LISTA_BLANCA` y `LLAMADAS_ACTIVAS`.
+No toca Aurora: valida el contacto y el motivo, invoca en asíncrono
+`nova-escalado` (unos 100 ms) y contesta `en_curso` sin esperar al aviso. Así una
+Aurora dormida no deja a la familia sin llamada. El resultado es `en_curso`,
+`no_aplica` o `error` (`avisado` ya no se devuelve); nunca lanza ni lleva datos
+personales. El `call_id` no viaja: la Lambda asíncrona lo saca de la base.
+Solo encola con `LLAMADAS_ACTIVAS=true`.
+Variables de entorno: `CONNECT_INSTANCE_ID`, `LLAMADAS_ACTIVAS` y
+`ESCALADO_FUNCION_ARN`.
 """
 
 import functools
@@ -22,17 +26,23 @@ from dataclasses import dataclass
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.logging import utils as logging_utils
 
-from adapters.aurora_nova import AuroraNova
+from adapters.cola_escalado import ColaEscaladoLambda
 from core.sesion_nova import (
     MOTIVO_EMERGENCIA,
+    OrigenEscalado,
     ResultadoHerramienta,
     ServicioHerramientas,
 )
 from handlers.config import llamadas_activas
-from handlers.escalado import construir_servicio_escalado
 from handlers.evento_connect import contacto_de_evento, instancia_permitida
 
-__all__ = ["Solicitud", "handler", "limpiar_cache", "solicitud_de_evento"]
+__all__ = [
+    "Solicitud",
+    "handler",
+    "limpiar_cache",
+    "precalentar",
+    "solicitud_de_evento",
+]
 
 logger = Logger(service="callbot")
 logging_utils.copy_config_to_registered_loggers(
@@ -90,9 +100,15 @@ def solicitud_de_evento(event: object) -> Solicitud:
 @functools.cache
 def _servicio() -> ServicioHerramientas:
     """Crea el servicio en la primera invocación (no al importar)."""
-    return ServicioHerramientas(
-        AuroraNova.desde_entorno(os.environ), construir_servicio_escalado(os.environ)
-    )
+    return ServicioHerramientas(ColaEscaladoLambda.desde_entorno(os.environ))
+
+
+def precalentar() -> None:
+    """Crea el servicio y el cliente al arrancar, fuera de la ruta crítica."""
+    try:
+        _servicio()
+    except Exception:  # la configuración se comprueba de verdad al invocar
+        logger.info("nova_herramienta_sin_precalentar")
 
 
 def limpiar_cache() -> None:
@@ -116,12 +132,13 @@ def _resolver(solicitud: Solicitud) -> ResultadoHerramienta:
     if not llamadas_activas(os.environ):
         logger.warning("nova_herramienta_desactivada")
         return ResultadoHerramienta.NO_APLICA
-    return _servicio().escalar(solicitud.contacto, solicitud.motivo)
+    origen = OrigenEscalado.FLUJO if solicitud.desde_flujo else OrigenEscalado.MCP
+    return _servicio().escalar(solicitud.contacto, solicitud.motivo, origen)
 
 
 @logger.inject_lambda_context(log_event=False)
 def handler(event: object, context: object) -> dict[str, str] | str:
-    """Escala el check-in en curso; `dict` para el flujo y texto para el modelo."""
+    """Encola el escalado; `dict` para el flujo y texto para el modelo."""
     desde_flujo = False
     try:
         solicitud = solicitud_de_evento(event)
@@ -131,3 +148,6 @@ def handler(event: object, context: object) -> dict[str, str] | str:
         logger.error("nova_herramienta_error", extra={"tipo": type(error).__name__})
         resultado = ResultadoHerramienta.ERROR
     return {"resultado": resultado.value} if desde_flujo else resultado.value
+
+
+precalentar()

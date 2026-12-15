@@ -587,3 +587,35 @@ def test_desde_entorno_acepta_la_lista_blanca(
 
     with pytest.raises(ErrorConnect):
         adaptador.iniciar_llamada_checkin(DESTINO, CALL_ID)
+
+
+def test_con_token_manda_el_client_token_para_que_el_reintento_sea_idempotente() -> (
+    None
+):
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        stubber.add_response(
+            "start_outbound_voice_contact",
+            {"ContactId": "contacto-prueba"},
+            expected_params={**PARAMETROS, "ClientToken": "token-fijo"},
+        )
+
+        contacto = _adaptador(cliente).iniciar_llamada(
+            DESTINO, MENSAJE, token="token-fijo"
+        )
+
+        stubber.assert_no_pending_responses()
+    assert contacto == "contacto-prueba"
+
+
+def test_sin_token_no_manda_client_token() -> None:
+    recibidos: list[dict[str, Any]] = []
+
+    class Cliente:
+        def start_outbound_voice_contact(self, **kwargs: Any) -> dict[str, str]:
+            recibidos.append(kwargs)
+            return {"ContactId": "c"}
+
+    _adaptador(Cliente()).iniciar_llamada(DESTINO, MENSAJE)
+
+    assert "ClientToken" not in recibidos[0]

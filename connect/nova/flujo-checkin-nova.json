@@ -354,7 +354,7 @@
       "Identifier": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
       "Type": "MessageParticipant",
       "Parameters": {
-        "Text": "Por favor, cuelgue y llame ahora al 112. Si piensa en hacerse daño, llame al 024. Avisamos a su familia. Hasta luego."
+        "Text": "Estamos avisando a su familia. Llame ahora al 112. Si piensa en hacerse daño, llame al 024. Hasta luego."
       },
       "Transitions": {
         "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000c",
@@ -413,6 +413,15 @@
       "Transitions": {
         "NextAction": "a1f0c2d4-1b3e-4c55-8a01-00000000000e",
         "Conditions": [
+          {
+            "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
+            "Condition": {
+              "Operator": "Equals",
+              "Operands": [
+                "en_curso"
+              ]
+            }
+          },
           {
             "NextAction": "a1f0c2d4-1b3e-4c55-8a01-000000000009",
             "Condition": {

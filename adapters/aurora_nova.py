@@ -9,22 +9,29 @@ actualizar. En los logs no va nunca un nombre ni un identificador.
 esquema: van siempre vacías.
 """
 
+from collections.abc import Mapping
 from typing import Any, Self
 
 import boto3
 from botocore.config import Config
-from pydantic import BaseModel, ConfigDict, StrictStr
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
 
 from adapters.aurora import (
+    CONFIG_AURORA,
     ESQUEMA_CALLBOT,
     REGION_AURORA,
+    VAR_BASE,
+    VAR_CLUSTER,
+    VAR_SECRETO,
+    VARIABLES_AURORA,
     ClienteDataApi,
     param_texto,
     param_uuid,
     validar,
 )
 from core.checkin_guion import Trato
-from core.errores import DatosInvalidos
+from core.errores import DatosInvalidos, ErrorConfiguracion
+from core.escalar import VENTANA_CHECKIN_S
 from core.puertos_checkin import PROPOSITO_CHECKIN
 from core.sesion_nova import LlamadaNova
 from core.tipos import NombrePersona, Uuid, es_uuid
@@ -56,9 +63,13 @@ SQL_LLAMADA = (
     f"JOIN {ESQUEMA_CALLBOT}.callbot_profile cp ON cp.person_id = p.id "
     f"WHERE {_EN_CURSO.format(a='c.')}"
 )
-SQL_CALL_ID = (
-    f"SELECT id AS call_id FROM {ESQUEMA_CALLBOT}.callbot_call "
-    f"WHERE {_EN_CURSO.format(a='')}"
+# Check-in reciente de ese contacto, también si ya terminó: el escalado asíncrono
+# llega casi siempre después de colgar. La ventana es la de E1/E2.
+SQL_LLAMADA_RECIENTE = (
+    "SELECT id AS call_id, ended_at IS NOT NULL AS terminada "
+    f"FROM {ESQUEMA_CALLBOT}.callbot_call "
+    f"WHERE purpose = '{PROPOSITO_CHECKIN}' AND connect_contact_id = :contacto_id "
+    f"AND requested_at > now() - make_interval(secs => {VENTANA_CHECKIN_S})"
 )
 SQL_CONTESTADA = (
     f"UPDATE {ESQUEMA_CALLBOT}.callbot_call "
@@ -78,12 +89,13 @@ class _FilaLlamada(BaseModel):
     gustos: StrictStr | None
 
 
-class _FilaCallId(BaseModel):
-    """Fila de `SQL_CALL_ID`."""
+class _FilaReciente(BaseModel):
+    """Fila de `SQL_LLAMADA_RECIENTE`."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     call_id: Uuid
+    terminada: StrictBool
 
 
 def _contacto(contacto_id: str) -> list[dict[str, Any]]:
@@ -104,10 +116,32 @@ class AuroraNova(ClienteDataApi):
     """Lecturas y marca de `answered_at` de las Lambdas de Nova."""
 
     @classmethod
-    def crear(cls, cluster_arn: str, secret_arn: str, database: str) -> Self:
-        """Crea el adaptador con un cliente de `rds-data` de timeouts cortos."""
-        cliente = boto3.client("rds-data", config=CONFIG_AURORA_NOVA)
+    def crear(
+        cls,
+        cluster_arn: str,
+        secret_arn: str,
+        database: str,
+        config: Config = CONFIG_AURORA_NOVA,
+    ) -> Self:
+        """Crea el adaptador con un cliente de `rds-data` (por defecto, corto)."""
+        cliente = boto3.client("rds-data", config=config)
         return cls(cliente, cluster_arn, secret_arn, database)
+
+    @classmethod
+    def desde_entorno_largo(cls, entorno: Mapping[str, str]) -> Self:
+        """Como `desde_entorno`, con los timeouts largos de la Lambda asíncrona.
+
+        `nova-escalado` no tiene a Connect esperando: usa la config del hito 1.
+        """
+        for variable in VARIABLES_AURORA:
+            if not entorno.get(variable):
+                raise ErrorConfiguracion(f"Falta la variable {variable}.")
+        return cls.crear(
+            entorno[VAR_CLUSTER],
+            entorno[VAR_SECRETO],
+            entorno[VAR_BASE],
+            CONFIG_AURORA,
+        )
 
     def llamada_en_curso(self, contacto_id: str) -> LlamadaNova | None:
         """Check-in en curso de ese contacto con los datos de la persona."""
@@ -123,10 +157,13 @@ class AuroraNova(ClienteDataApi):
             rutinas=None,
         )
 
-    def call_id_en_curso(self, contacto_id: str) -> str | None:
-        """`call_id` del check-in en curso de ese contacto."""
-        fila = _una_fila(self._leer(SQL_CALL_ID, _contacto(contacto_id)))
-        return None if fila is None else validar(_FilaCallId, fila).call_id
+    def llamada_reciente(self, contacto_id: str) -> tuple[str, bool] | None:
+        """`(call_id, terminada)` del check-in reciente de ese contacto."""
+        fila = _una_fila(self._leer(SQL_LLAMADA_RECIENTE, _contacto(contacto_id)))
+        if fila is None:
+            return None
+        datos = validar(_FilaReciente, fila)
+        return datos.call_id, datos.terminada
 
     def marcar_contestada(self, call_id: str, contacto_id: str) -> None:
         """Rellena `answered_at` si estaba vacío; exige tocar una fila."""

@@ -271,3 +271,61 @@ def test_un_checkin_con_alerta_es_incoherente_y_suelta_la_reclamacion() -> None:
         _servicio(repo).escalar_checkin(CALL_ID, MotivoCheckin.AYUDA)
 
     assert repo.liberadas == [CALL_ID]
+
+
+# --- ClientToken: un reintento de la misma emergencia no duplica la llamada ---
+
+
+def _intentar(repo: RepositorioEscaladoFalso, canal: CanalFalso) -> None:
+    try:
+        _servicio(repo, canal).escalar_checkin(CALL_ID, MotivoCheckin.RIESGO)
+    except ErrorConnect:
+        pass
+
+
+def test_el_token_es_el_mismo_en_el_reintento_tras_un_timeout() -> None:
+    # Resultado desconocido: la fila queda `failed` sin contacto y el reintento
+    # reserva el intento 2. El token no depende del numero de intento.
+    canal = CanalFalso(error=ErrorConnect("timeout"))
+    _intentar(_repo(), canal)
+    canal.error = None
+    repo = _repo(intentos=IntentosAviso(1, 1, 1))
+
+    _servicio(repo, canal).escalar_checkin(CALL_ID, MotivoCheckin.RIESGO)
+
+    assert repo.reservas[0].intento == 2
+    assert canal.tokens[0] is not None
+    assert canal.tokens[0] == canal.tokens[1]
+
+
+def test_el_token_cambia_si_el_intento_anterior_si_llego_a_llamar() -> None:
+    # Un intento que de verdad llamo (con contacto) y acabo `failed`: el nuevo
+    # intento es legitimo y no debe ser deduplicado por Connect.
+    canal = CanalFalso()
+    _servicio(_repo(), canal).escalar_checkin(CALL_ID, MotivoCheckin.RIESGO)
+    repo = _repo(intentos=IntentosAviso(1, 1, 1, con_contacto=1))
+
+    _servicio(repo, canal).escalar_checkin(CALL_ID, MotivoCheckin.RIESGO)
+
+    assert canal.tokens[0] != canal.tokens[1]
+
+
+def test_el_token_cambia_con_otra_llamada_padre() -> None:
+    canal = CanalFalso()
+    _servicio(_repo(), canal).escalar_checkin(CALL_ID, MotivoCheckin.RIESGO)
+    otra = "55555555-5555-4555-8555-555555555555"
+    repo = _repo()
+    repo.reclamacion = RECLAMACION_CHECKIN
+
+    _servicio(repo, canal).escalar_checkin(otra, MotivoCheckin.RIESGO)
+
+    assert canal.tokens[0] != canal.tokens[1]
+
+
+def test_el_token_no_lleva_datos_personales() -> None:
+    canal = CanalFalso()
+    _servicio(_repo(), canal).escalar_checkin(CALL_ID, MotivoCheckin.RIESGO)
+
+    token = canal.tokens[0]
+    assert token is not None and len(token) <= 64
+    assert CALL_ID not in token and CONTACTO_ID not in token and TELEFONO not in token
