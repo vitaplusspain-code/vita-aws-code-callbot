@@ -35,6 +35,7 @@ from core.errores import (
     TelefonoNoPermitido,
 )
 from core.lanzador import (
+    VERSION_NOVA_PRUEBA,
     CanalCheckin,
     RegistroLlamada,
     ResultadoLlamada,
@@ -60,9 +61,6 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-# Versión que se reserva en la compañía de prueba. El índice del check-in del día
-# (0017) la deja fuera, así que se puede repetir el mismo día.
-VERSION_NOVA_PRUEBA = "nova-v1-prueba"
 # Tipos de la alerta simulada (`detail.kind` de `callbot_open_alert`).
 KIND_CAIDA = "fall"
 KIND_SOS = "sos"
@@ -170,15 +168,15 @@ class ServicioPruebas:
         `LlamadaEnCurso`, `CompaniaYaHechaHoy`, `ErrorConnect` o `ErrorBaseDatos`.
         Nada se crea hasta pasar la lista blanca.
         """
-        persona = self.repositorio.persona_de_prueba(solicitud.persona_id)
-        if persona is None:
-            raise PersonaNoEncontrada("La persona no existe.")
         carril = solicitud.carril
         if (
             carril is Carril.COMPROBACION
             and PROTOCOLO_COMPROBACION not in self.protocolos_activos
         ):
             raise CarrilNoDisponible("La comprobación necesita P2 activo.")
+        persona = self.repositorio.persona_de_prueba(solicitud.persona_id)
+        if persona is None:
+            raise PersonaNoEncontrada("La persona no existe.")
         telefono = self._telefono_que_sonara(carril, persona)
         if not self.lista_blanca.permite(telefono):
             raise TelefonoNoPermitido("Teléfono fuera de la lista blanca.")
@@ -206,6 +204,11 @@ class ServicioPruebas:
         if desenlace is None:
             raise DatosInvalidos("La alerta simulada no es válida.")
         if desenlace.resultado in _FALLOS_DEL_CANAL:
+            # El `alert_id` no es dato personal: deja rastro de la alerta creada.
+            logger.error(
+                "prueba_canal_fallido",
+                extra={"carril": carril.value, "alert_id": alert_id},
+            )
             raise ErrorConnect("No se pudo iniciar la llamada.")
         logger.info(
             "prueba_lanzada",

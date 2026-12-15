@@ -189,6 +189,27 @@ def test_comprobacion_sin_movil_no_esta_disponible() -> None:
     assert repo.alertas == []
 
 
+def test_sin_p2_no_se_lee_ni_la_persona() -> None:
+    # Con la persona inexistente, gana el 409 del carril: se mira P2 primero.
+    servicio = _servicio(_repo(personas={}), protocolos=frozenset())
+
+    with pytest.raises(CarrilNoDisponible):
+        servicio.lanzar(_solicitud(Carril.COMPROBACION))
+
+
+def test_si_el_canal_falla_tras_crear_la_alerta_se_loguea_su_id(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    servicio = _servicio(avisador=_avisador(Resultado.FALLO_CANAL))
+
+    with caplog.at_level("ERROR"), pytest.raises(ErrorConnect):
+        servicio.lanzar(_solicitud(Carril.EMERGENCIA))
+
+    registro = next(r for r in caplog.records if r.message == "prueba_canal_fallido")
+    assert registro.alert_id == ALERT_ID
+    assert MOVIL_FAMILIAR not in caplog.text
+
+
 # -- Emergencia --------------------------------------------------------------
 
 
