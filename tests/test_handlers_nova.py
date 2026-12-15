@@ -430,3 +430,32 @@ def test_datos_sesion_usa_la_config_corta_para_despertar(
     sesion_mod.handler(_flujo(), Contexto())
 
     assert recibidas == [CONFIG_DESPERTAR]
+
+
+def test_precalentar_crea_los_servicios_fuera_de_la_ruta_critica(
+    sesion: tuple[RepositorioNovaFalso, SesionFalsa, ColaFalsa],
+    herramientas: ColaFalsa,
+) -> None:
+    sesion_mod.precalentar()
+    tools_mod.precalentar()
+
+    assert sesion_mod._servicio.cache_info().currsize == 1
+    assert tools_mod._servicio.cache_info().currsize == 1
+
+
+def test_precalentar_sin_configuracion_no_lanza_ni_cachea(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def romper(*_: Any) -> None:
+        raise ErrorConfiguracion("falta algo")
+
+    monkeypatch.setattr(sesion_mod.AuroraNova, "desde_entorno", classmethod(romper))
+    monkeypatch.setattr(
+        tools_mod.ColaEscaladoLambda, "desde_entorno", classmethod(romper)
+    )
+
+    sesion_mod.precalentar()
+    tools_mod.precalentar()
+
+    assert sesion_mod._servicio.cache_info().currsize == 0
+    assert tools_mod._servicio.cache_info().currsize == 0

@@ -7,6 +7,8 @@ from core.checkin_guion import Trato
 from core.datos_sesion import datos_de_sesion
 from core.errores import ErrorBaseDatos, ErrorConnect
 from core.sesion_nova import (
+    MARGEN_DESPERTAR_MS,
+    MARGEN_MS,
     LlamadaNova,
     OrigenEscalado,
     ResultadoHerramienta,
@@ -271,3 +273,35 @@ def test_con_tiempo_de_sobra_sigue_igual() -> None:
 
     assert servicio.preparar(CONTACTO, lambda: 8000) is ResultadoSesion.OK
     assert len(sesion.escritas) == 1
+
+
+def test_despierta_solo_si_queda_margen_para_el_despertar_y_el_resto() -> None:
+    for restante, despierta in (
+        (8000, True),
+        (MARGEN_DESPERTAR_MS, True),
+        (2400, False),
+    ):
+        cola, repo = ColaFalsa(), RepositorioNovaFalso()
+        servicio = ServicioDatosSesion(repo, SesionFalsa(), cola)
+
+        servicio.preparar(CONTACTO, lambda restante=restante: restante)  # type: ignore[misc]
+
+        assert bool(cola.despertadas) is despierta, restante
+
+
+def test_sin_margen_para_despertar_se_sigue_con_la_sesion() -> None:
+    # Cada comprobacion ve menos tiempo: 2400 ms al empezar no alcanza para
+    # despertar (1 s) y todavia dejar margen, pero la sesion se escribe igual.
+    restantes = iter([2400, 2300, 2200])
+    cola, repo, sesion = ColaFalsa(), RepositorioNovaFalso(), SesionFalsa()
+
+    resultado = ServicioDatosSesion(repo, sesion, cola).preparar(
+        CONTACTO, lambda: next(restantes)
+    )
+
+    assert resultado is ResultadoSesion.OK
+    assert cola.despertadas == [] and len(sesion.escritas) == 1
+
+
+def test_el_margen_del_despertar_reserva_el_peor_caso_del_despertar() -> None:
+    assert MARGEN_DESPERTAR_MS >= MARGEN_MS + 1000

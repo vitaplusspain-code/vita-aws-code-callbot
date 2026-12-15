@@ -27,7 +27,7 @@ from core.errores import ErrorConfiguracion
 from core.sesion_nova import ColaEscalado, ResultadoSesion, ServicioDatosSesion
 from handlers.evento_connect import contacto_de_evento, instancia_permitida
 
-__all__ = ["handler", "limpiar_cache"]
+__all__ = ["handler", "limpiar_cache", "precalentar"]
 
 logger = Logger(service="callbot")
 logging_utils.copy_config_to_registered_loggers(
@@ -54,6 +54,18 @@ def _servicio() -> ServicioDatosSesion:
     )
 
 
+def precalentar() -> None:
+    """Crea el servicio y los clientes al arrancar, fuera de la ruta crítica.
+
+    Sin configuración (tests, otra región) no hace nada: ya fallará, y se
+    registrará, en la primera invocación.
+    """
+    try:
+        _servicio()
+    except Exception:  # la configuración se comprueba de verdad al invocar
+        logger.info("nova_sesion_sin_precalentar")
+
+
 def limpiar_cache() -> None:
     """Olvida el servicio creado (para tests)."""
     _servicio.cache_clear()
@@ -78,3 +90,6 @@ def handler(event: object, context: object) -> dict[str, str]:
         logger.error("nova_sesion_error", extra={"tipo": type(error).__name__})
         resultado = ResultadoSesion.ERROR
     return {"resultado": resultado.value}
+
+
+precalentar()

@@ -31,16 +31,17 @@ logger = logging.getLogger(__name__)
 
 VARIABLE_ARN = "ESCALADO_FUNCION_ARN"
 ESTADO_ACEPTADO = 202
-# Connect corta `nova-herramientas` a los 8 s: como mucho 2 intentos de 3 s.
+# Connect corta `nova-herramientas` a los 8 s. Presupuesto total de 4 s: 2
+# intentos de 1,5 s más hasta 1 s de espera entre ellos.
 CONFIG_ENCOLAR = Config(
-    connect_timeout=1,
-    read_timeout=2,
+    connect_timeout=0.5,
+    read_timeout=1,
     retries={"total_max_attempts": 2, "mode": "standard"},
 )
-# `datos-sesion` solo tiene 3 s: un intento corto, sin reintentos.
+# `datos-sesion` solo tiene 3 s: un intento de 1 s como mucho, sin reintentos.
 CONFIG_DESPERTAR = Config(
-    connect_timeout=1,
-    read_timeout=1,
+    connect_timeout=0.5,
+    read_timeout=0.5,
     retries={"total_max_attempts": 1, "mode": "standard"},
 )
 

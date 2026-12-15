@@ -36,7 +36,13 @@ from core.sesion_nova import (
 from handlers.config import llamadas_activas
 from handlers.evento_connect import contacto_de_evento, instancia_permitida
 
-__all__ = ["Solicitud", "handler", "limpiar_cache", "solicitud_de_evento"]
+__all__ = [
+    "Solicitud",
+    "handler",
+    "limpiar_cache",
+    "precalentar",
+    "solicitud_de_evento",
+]
 
 logger = Logger(service="callbot")
 logging_utils.copy_config_to_registered_loggers(
@@ -108,6 +114,14 @@ def _servicio() -> ServicioHerramientas:
     return ServicioHerramientas(ColaEscaladoLambda.desde_entorno(os.environ))
 
 
+def precalentar() -> None:
+    """Crea el servicio y el cliente al arrancar, fuera de la ruta crítica."""
+    try:
+        _servicio()
+    except Exception:  # la configuración se comprueba de verdad al invocar
+        logger.info("nova_herramienta_sin_precalentar")
+
+
 def limpiar_cache() -> None:
     """Olvida el servicio creado (para tests)."""
     _servicio.cache_clear()
@@ -147,3 +161,6 @@ def handler(event: object, context: object) -> dict[str, str] | str:
         logger.error("nova_herramienta_error", extra={"tipo": type(error).__name__})
         resultado = ResultadoHerramienta.ERROR
     return {"resultado": resultado.value} if desde_flujo else resultado.value
+
+
+precalentar()

@@ -18,6 +18,8 @@ from core.escalar import MotivoCheckin
 from core.tipos import es_uuid
 
 __all__ = [
+    "MARGEN_DESPERTAR_MS",
+    "MARGEN_MS",
     "MOTIVO_EMERGENCIA",
     "ColaEscalado",
     "LlamadaNova",
@@ -34,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 # Margen mínimo (ms) para empezar otra llamada: Connect corta la Lambda a los 8 s.
 MARGEN_MS = 1500
+# Para despertar Aurora hace falta además el peor caso de la invocación (1 s).
+MARGEN_DESPERTAR_MS = MARGEN_MS + 1000
 # Motivo con el que la herramienta «emergencia» escala (E1, urgente).
 MOTIVO_EMERGENCIA = "riesgo"
 
@@ -136,8 +140,9 @@ class ServicioDatosSesion:
             return ResultadoSesion.SIN_LLAMADA
         contacto = str(contacto_id).lower()
         try:
-            self._hay_tiempo(restante_ms)
-            self._despertar(contacto)
+            restante = self._hay_tiempo(restante_ms)
+            if restante is None or restante >= MARGEN_DESPERTAR_MS:
+                self._despertar(contacto)
             llamada = self._repositorio.llamada_en_curso(contacto)
             if llamada is None:
                 logger.warning("nova_sesion_sin_llamada")
@@ -170,10 +175,14 @@ class ServicioDatosSesion:
             )
 
     @staticmethod
-    def _hay_tiempo(restante_ms: Callable[[], int] | None) -> None:
-        """Lanza `TimeoutError` si no queda margen para otra llamada."""
-        if restante_ms is not None and restante_ms() < MARGEN_MS:
+    def _hay_tiempo(restante_ms: Callable[[], int] | None) -> int | None:
+        """Milisegundos que quedan; lanza `TimeoutError` si no hay margen."""
+        if restante_ms is None:
+            return None
+        restante = restante_ms()
+        if restante < MARGEN_MS:
             raise TimeoutError("Sin tiempo para otra llamada.")
+        return restante
 
 
 _MOTIVOS = frozenset(motivo.value for motivo in MotivoCheckin)

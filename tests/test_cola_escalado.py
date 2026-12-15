@@ -163,11 +163,16 @@ def test_desde_entorno_acepta_otra_configuracion() -> None:
     assert cola._cliente.meta.config.read_timeout == CONFIG_DESPERTAR.read_timeout
 
 
-def test_los_timeouts_caben_en_los_8_segundos_de_connect() -> None:
-    peor = (
-        CONFIG_ENCOLAR.connect_timeout + CONFIG_ENCOLAR.read_timeout
-    ) * CONFIG_ENCOLAR.retries["total_max_attempts"]
-    assert peor <= 6
-    # El despertar corre en datos-sesion, que Connect espera 3 s como mucho.
-    assert CONFIG_DESPERTAR.connect_timeout + CONFIG_DESPERTAR.read_timeout <= 2
+def test_encolar_cabe_en_4_segundos_en_total() -> None:
+    # Connect corta `nova-herramientas` a los 8 s. Peor caso: todos los
+    # intentos agotan conexion y lectura, mas 1 s de espera entre intentos.
+    intentos = CONFIG_ENCOLAR.retries["total_max_attempts"]
+    peor = (CONFIG_ENCOLAR.connect_timeout + CONFIG_ENCOLAR.read_timeout) * intentos
+    assert peor + (intentos - 1) <= 4
+
+
+def test_despertar_cabe_en_un_segundo_y_sin_reintentos() -> None:
+    # `datos-sesion` solo tiene 3 s: el despertar no puede comerse el margen.
+    assert CONFIG_DESPERTAR.connect_timeout <= 0.5
+    assert CONFIG_DESPERTAR.read_timeout <= 0.5
     assert CONFIG_DESPERTAR.retries["total_max_attempts"] == 1
