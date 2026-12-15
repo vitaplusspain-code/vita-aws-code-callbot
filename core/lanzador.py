@@ -14,6 +14,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, time, timedelta
+from enum import StrEnum
 from typing import Protocol, runtime_checkable
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -36,10 +37,13 @@ __all__ = [
     "CanalCheckin",
     "Candidato",
     "Despertador",
+    "RegistroLlamada",
     "RepositorioCheckinDiario",
     "ReservaCheckin",
+    "ResultadoLlamada",
     "ResumenLanzamiento",
     "ServicioCheckin",
+    "llamar_reservado",
     "toca_llamar",
 ]
 
@@ -159,6 +163,28 @@ class Despertador(Protocol):
         ...
 
 
+@runtime_checkable
+class RegistroLlamada(Protocol):
+    """Lo mínimo que hace falta para anotar cómo acabó una llamada ya reservada."""
+
+    def registrar_contacto(self, call_id: str, contact_id: str) -> None:
+        """Guarda el identificador del contacto que devolvió el canal."""
+        ...
+
+    def registrar_fallo(self, call_id: str, codigo: str) -> None:
+        """Marca la llamada como fallida con el código del error."""
+        ...
+
+
+class ResultadoLlamada(StrEnum):
+    """Cómo acabó la llamada de una fila ya reservada."""
+
+    LLAMADA = "llamada"
+    LLAMADA_SIN_REGISTRO = "llamada_sin_registro"
+    FALLO = "fallo_canal"
+    FALLO_SIN_REGISTRO = "fallo_canal_sin_registro"
+
+
 def toca_llamar(
     candidato: Candidato,
     ahora: datetime,
@@ -193,6 +219,41 @@ def _salio_alguna_llamada(resumen: ResumenLanzamiento) -> bool:
 
 def _uuid_nuevo() -> str:
     return str(uuid4())
+
+
+def _marcar_fallo(registro: RegistroLlamada, call_id: str, codigo: str) -> bool:
+    """Marca la reserva como fallida; `False` si Aurora no lo guardó."""
+    try:
+        registro.registrar_fallo(call_id, codigo)
+    except ErrorBaseDatos:
+        logger.warning("checkin_fallo_sin_registrar")
+        return False
+    return True
+
+
+def llamar_reservado(
+    registro: RegistroLlamada, canal: CanalCheckin, destino: str, call_id: str
+) -> ResultadoLlamada:
+    """Llama por una fila ya reservada y deja anotado cómo acabó.
+
+    Un fallo del canal se registra y se devuelve como resultado; un error no
+    previsto marca la fila y se propaga. Nunca lanza `ErrorBaseDatos`. El
+    llamador ya aplicó la lista blanca y reservó la fila.
+    """
+    try:
+        contact_id = canal.iniciar_llamada_checkin(destino, call_id)
+    except ErrorCanal as error:
+        if _marcar_fallo(registro, call_id, error.codigo):
+            return ResultadoLlamada.FALLO
+        return ResultadoLlamada.FALLO_SIN_REGISTRO
+    except Exception:
+        _marcar_fallo(registro, call_id, CODIGO_FALLO_INTERNO)
+        raise
+    try:
+        registro.registrar_contacto(call_id, contact_id)
+    except ErrorBaseDatos:
+        return ResultadoLlamada.LLAMADA_SIN_REGISTRO
+    return ResultadoLlamada.LLAMADA
 
 
 @dataclass(frozen=True)
@@ -256,30 +317,14 @@ class ServicioCheckin:
         )
         if not self.repositorio.reservar_llamada(reserva):
             return replace(resumen, ya_reservadas=resumen.ya_reservadas + 1)
-        try:
-            contact_id = self.canal.iniciar_llamada_checkin(
-                candidato.telefono, reserva.call_id
-            )
-        except ErrorCanal as error:
-            registrado = self._marcar_fallo(reserva.call_id, error.codigo)
-            if registrado:
-                return replace(resumen, fallos=resumen.fallos + 1)
-            return replace(resumen, fallos_sin_registro=resumen.fallos_sin_registro + 1)
-        except Exception:
-            self._marcar_fallo(reserva.call_id, CODIGO_FALLO_INTERNO)
-            raise
-        try:
-            self.repositorio.registrar_contacto(reserva.call_id, contact_id)
-        except ErrorBaseDatos:
+        resultado = llamar_reservado(
+            self.repositorio, self.canal, candidato.telefono, reserva.call_id
+        )
+        if resultado is ResultadoLlamada.LLAMADA:
+            return replace(resumen, llamadas=resumen.llamadas + 1)
+        if resultado is ResultadoLlamada.LLAMADA_SIN_REGISTRO:
             sin = resumen.llamadas_sin_registro + 1
             return replace(resumen, llamadas_sin_registro=sin)
-        return replace(resumen, llamadas=resumen.llamadas + 1)
-
-    def _marcar_fallo(self, call_id: str, codigo: str) -> bool:
-        """Marca la reserva como fallida; `False` si Aurora no lo guardó."""
-        try:
-            self.repositorio.registrar_fallo(call_id, codigo)
-        except ErrorBaseDatos:
-            logger.warning("checkin_fallo_sin_registrar")
-            return False
-        return True
+        if resultado is ResultadoLlamada.FALLO:
+            return replace(resumen, fallos=resumen.fallos + 1)
+        return replace(resumen, fallos_sin_registro=resumen.fallos_sin_registro + 1)
