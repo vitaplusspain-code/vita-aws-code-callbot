@@ -27,7 +27,6 @@ from core.telefono import TelefonoE164
 from core.tipos import Uuid
 
 __all__ = [
-    "INDICE_CHECKIN_DIA",
     "MINUTOS_LLAMADA_EN_CURSO",
     "SQL_ALERTA_SIMULADA",
     "SQL_LLAMADA_EN_CURSO",
@@ -125,7 +124,8 @@ class AuroraPruebas(AuroraAdapter):
             param_uuid("id", alert_id),
             param_uuid("person_id", person_id),
             param_texto("explanation", json.dumps({"reason": _EXPLICACION[tipo]})),
-            param_texto("detail", json.dumps({"kind": tipo})),
+            # `simulada` la distingue de un SOS real; solo se lee `kind`.
+            param_texto("detail", json.dumps({"kind": tipo, "simulada": True})),
         ]
         if self._escribir(SQL_ALERTA_SIMULADA, parametros) != _UNA_FILA:
             raise ErrorBaseDatos(_MENSAJE_RESPUESTA)

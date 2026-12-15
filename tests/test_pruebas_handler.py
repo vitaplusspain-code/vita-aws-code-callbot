@@ -13,7 +13,7 @@ import handlers.pruebas as modulo
 from adapters.connect import ConnectAdapter
 from core.avisar import Desenlace, Resultado
 from core.destinatario import Destinatario
-from core.errores import ErrorBaseDatos, ErrorConnect
+from core.errores import DatosInvalidos, ErrorBaseDatos, ErrorConnect
 from core.pruebas import PersonaPrueba
 from tests.dobles_lanzador import CanalCheckinFalso
 from tests.dobles_pruebas import AvisadorFalso, RepositorioPruebasFalso
@@ -325,10 +325,21 @@ def test_un_fallo_del_canal_en_el_aviso_es_error_connect(mundo: Entorno) -> None
     _error(_lanzar(_carril("emergencia")), 500, "error_connect")
 
 
-def test_datos_mal_formados_de_la_alerta_son_error_base_datos(mundo: Entorno) -> None:
+def test_datos_mal_formados_de_la_alerta_son_error_interno_como_en_avisos(
+    mundo: Entorno,
+) -> None:
     mundo.avisador.desenlace = None
 
-    _error(_lanzar(_carril("comprobacion")), 500, "error_base_datos")
+    _error(_lanzar(_carril("comprobacion")), 500, "error_interno")
+
+
+def test_datos_invalidos_de_aurora_son_error_interno(mundo: Entorno) -> None:
+    def _falla(_person_id: str) -> None:
+        raise DatosInvalidos("respuesta rara")
+
+    mundo.repo.persona_de_prueba = _falla  # type: ignore[method-assign]
+
+    _error(_lanzar(_carril("compania")), 500, "error_interno")
 
 
 def test_falta_el_flujo_de_nova_es_error_configuracion(

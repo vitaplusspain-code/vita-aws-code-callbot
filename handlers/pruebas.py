@@ -23,7 +23,6 @@ from core.errores import (
     CompaniaYaHechaHoy,
     ErrorBaseDatos,
     ErrorCallbot,
-    ErrorCanal,
     ErrorConfiguracion,
     ErrorConnect,
     LlamadaEnCurso,
@@ -111,10 +110,6 @@ def _respuesta_error(codigo: str) -> dict[str, Any]:
 
 def _codigo_publico(error: ErrorCallbot) -> str:
     """Código que ve el cliente; lo que no está en la tabla es `error_interno`."""
-    if isinstance(error, ErrorBaseDatos):
-        return CODIGO_BASE_DATOS
-    if isinstance(error, ErrorCanal):
-        return ErrorConnect.codigo
     return error.codigo if error.codigo in _RESPUESTAS_ERROR else CODIGO_INTERNO
 
 

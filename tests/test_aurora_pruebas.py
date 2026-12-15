@@ -10,6 +10,7 @@ from botocore.stub import ANY, Stubber
 
 import adapters.aurora_pruebas as modulo
 from adapters.aurora import INDICE_PROTOCOLO, param_texto, param_uuid
+from adapters.aurora_lanzador import INDICE_CHECKIN_DIA
 from adapters.aurora_pruebas import AuroraPruebas
 from core.errores import CompaniaYaHechaHoy, DatosInvalidos, ErrorBaseDatos
 from core.pruebas import (
@@ -216,7 +217,7 @@ def test_crea_la_alerta_de_reloj_del_tipo_pedido(tipo: str) -> None:
                 param_uuid("id", ANY),
                 param_uuid("person_id", PERSONA),
                 param_texto("explanation", ANY),
-                param_texto("detail", json.dumps({"kind": tipo})),
+                param_texto("detail", json.dumps({"kind": tipo, "simulada": True})),
             ],
             1,
         )
@@ -224,6 +225,10 @@ def test_crea_la_alerta_de_reloj_del_tipo_pedido(tipo: str) -> None:
         alert_id = _adaptador(cliente).crear_alerta_simulada(PERSONA, tipo)
 
     assert _UUID.fullmatch(alert_id)
+
+
+def test_no_reexporta_el_indice_del_dia() -> None:
+    assert "INDICE_CHECKIN_DIA" not in modulo.__all__
 
 
 def test_la_alerta_simulada_es_un_watch_alarm_critico() -> None:
@@ -318,7 +323,7 @@ def _reservar_con_error(codigo: str, mensaje: str) -> bool:
 
 
 def test_el_indice_del_dia_es_compania_ya_hecha_hoy() -> None:
-    mensaje = _error_unicidad(modulo.INDICE_CHECKIN_DIA)
+    mensaje = _error_unicidad(INDICE_CHECKIN_DIA)
 
     with pytest.raises(CompaniaYaHechaHoy):
         _reservar_con_error("BadRequestException", mensaje)
