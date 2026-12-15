@@ -63,6 +63,10 @@ Para una base que ya tiene la demo cargada, `correccion-gabriela-1-1-0.sql` la p
 2. Comprueba con `--dry-run` que no quedan huecos y cárgala con el mismo comando de `aplicar_sql.py` de arriba, cambiando el fichero.
 3. Añade el móvil de Gabriela a `ListaBlanca` (pasa a haber 4 móviles) y asegúrate de que ha dado el OK a recibir llamadas.
 
+**No recargues `datos-demo.sql` sobre la base actual: usa la corrección.** Los `ON CONFLICT DO NOTHING` taparían los cambios y Gabriela no entraría en prioridad 1.
+
+Qué significa cada cosa en la demo: la etiqueta del desplegable (Fran, Tomás, Jaime o Gabriela) es quien **recibe la llamada de compañía** (su persona mayor), y Gabriela **recibe el aviso urgente de todas** las personas (prioridad 1). Reaplicar la corrección vuelve a fijar esos valores: Gabriela en prioridad 1 y Fran, Tomás y Jaime en 2, y el móvil de Antonio en el de Tomás.
+
 Las bases nuevas no la necesitan: `datos-demo.sql` ya incluye todo esto (con el hueco extra `<MOVIL_GABRIELA>`).
 
 > **Antes de probar:** los 4 móviles tienen que estar en `ListaBlanca` del despliegue y sus dueños (Tomás, Jaime y Gabriela) tienen que haber dado el OK a recibir llamadas. Sin lista blanca el lanzador no llama (la pantalla lo avisa) y el aviso se descarta.
