@@ -33,6 +33,7 @@ __all__ = [
     "VENTANA_TOLERANCIA",
     "VERSION_GUION_LLAMADA",
     "VERSION_NOVA_LLAMADA",
+    "VERSION_NOVA_PRUEBA",
     "ZONA_HORARIA",
     "CanalCheckin",
     "Candidato",
@@ -72,6 +73,8 @@ PERMISO_LLAMADAS = "calls"
 VERSION_GUION_LLAMADA = VERSION_GUION_CHECKIN
 # Versión que se reserva cuando la conversación la lleva Nova Sonic.
 VERSION_NOVA_LLAMADA = "nova-v1"
+# Compañía de prueba de `POST /pruebas`: no cuenta como check-in real.
+VERSION_NOVA_PRUEBA = "nova-v1-prueba"
 CODIGO_FALLO_INTERNO = "error_interno"
 
 

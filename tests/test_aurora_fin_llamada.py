@@ -312,7 +312,8 @@ def test_pendiente_incluye_reclamadas_sin_aviso_salido_solo_en_protocolos() -> N
     assert "connect_contact_id IS NOT NULL" in sql
     assert "outcome IS DISTINCT FROM 'failed'" in sql
     # El check-in nunca se reclama: solo cuenta si sigue sin reclamar.
-    assert "(purpose = 'checkin' AND escalated_at IS NULL)" in sql
+    assert "purpose = 'checkin' AND script_version IS DISTINCT FROM" in sql
+    assert "AND escalated_at IS NULL)" in sql
     assert "::" not in sql
 
 
