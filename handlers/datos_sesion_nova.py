@@ -3,9 +3,12 @@
 La invoca el flujo de Connect (bloque «AWS Lambda function») justo después del
 bloque «Connect assistant». Con el `ContactId` del evento busca el check-in en
 curso, marca `answered_at` y escribe los datos de la persona en la sesión del
-asistente (`UpdateSessionData`). Devuelve al flujo `{"resultado": ...}` con
+asistente (`UpdateSessionData`). Antes despierta Aurora en segundo plano
+(`nova-escalado`, asíncrona y sin esperar) para que una emergencia a mitad de la
+llamada no se encuentre la base dormida. Devuelve al flujo `{"resultado": ...}` con
 `ok`, `sin_llamada` o `error` (Connect solo admite cadenas) y nunca lanza: si
-falla, el flujo sigue con el prompt vacío. Variables de entorno: `DB_*` y
+falla, el flujo sigue con el prompt vacío. Variables de entorno: `DB_*`,
+`ESCALADO_FUNCION_ARN` (opcional aquí: sin ella no se despierta) y
 `CONNECT_INSTANCE_ID` (obligatoria: el evento debe traer el `InstanceARN` de esa
 instancia). Con menos de 1,5 s por delante no empieza otra llamada. En los logs no
 va ningún dato personal.
@@ -18,8 +21,10 @@ from aws_lambda_powertools import Logger
 from aws_lambda_powertools.logging import utils as logging_utils
 
 from adapters.aurora_nova import AuroraNova
+from adapters.cola_escalado import CONFIG_DESPERTAR, ColaEscaladoLambda
 from adapters.connect_sesion import SesionConnect
-from core.sesion_nova import ResultadoSesion, ServicioDatosSesion
+from core.errores import ErrorConfiguracion
+from core.sesion_nova import ColaEscalado, ResultadoSesion, ServicioDatosSesion
 from handlers.evento_connect import contacto_de_evento, instancia_permitida
 
 __all__ = ["handler", "limpiar_cache"]
@@ -30,11 +35,22 @@ logging_utils.copy_config_to_registered_loggers(
 )
 
 
+def _cola() -> ColaEscalado | None:
+    """Cola para despertar Aurora; sin configuración se sigue sin despertar."""
+    try:
+        return ColaEscaladoLambda.desde_entorno(os.environ, CONFIG_DESPERTAR)
+    except ErrorConfiguracion:
+        logger.warning("nova_sesion_sin_despertador")
+        return None
+
+
 @functools.cache
 def _servicio() -> ServicioDatosSesion:
     """Crea el servicio en la primera invocación (no al importar)."""
     return ServicioDatosSesion(
-        AuroraNova.desde_entorno(os.environ), SesionConnect.desde_entorno(os.environ)
+        AuroraNova.desde_entorno(os.environ),
+        SesionConnect.desde_entorno(os.environ),
+        _cola(),
     )
 
 
