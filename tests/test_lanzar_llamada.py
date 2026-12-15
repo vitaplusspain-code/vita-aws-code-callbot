@@ -291,7 +291,7 @@ def test_base64_un_caracter_por_encima_del_limite_no_se_decodifica(
     def no_decodificar(*_: object, **__: object) -> bytes:
         raise AssertionError("no debería decodificar")
 
-    monkeypatch.setattr(modulo.base64, "b64decode", no_decodificar)
+    monkeypatch.setattr(http.base64, "b64decode", no_decodificar)
     codificado = "A" * (http._MAXIMO_BASE64 + 1)
 
     respuesta = lanzar(evento(codificado, base64_activo=True))
