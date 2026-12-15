@@ -301,7 +301,7 @@ def test_los_interruptores_se_miran_antes_de_validar_el_cuerpo(
     _error(_lanzar(_evento("no es json")), 503, "pruebas_desactivadas")
 
 
-def test_error_de_base_de_datos_es_500_error_bd(mundo: Entorno) -> None:
+def test_error_de_base_de_datos_es_500_error_base_datos(mundo: Entorno) -> None:
     def _falla(_person_id: str) -> None:
         raise ErrorBaseDatos("detalle interno con " + MOVIL)
 
@@ -309,7 +309,7 @@ def test_error_de_base_de_datos_es_500_error_bd(mundo: Entorno) -> None:
 
     respuesta = _lanzar(_carril("compania"))
 
-    _error(respuesta, 500, "error_bd")
+    _error(respuesta, 500, "error_base_datos")
     assert MOVIL not in respuesta["body"]
 
 
@@ -325,10 +325,10 @@ def test_un_fallo_del_canal_en_el_aviso_es_error_connect(mundo: Entorno) -> None
     _error(_lanzar(_carril("emergencia")), 500, "error_connect")
 
 
-def test_datos_mal_formados_de_la_alerta_son_error_bd(mundo: Entorno) -> None:
+def test_datos_mal_formados_de_la_alerta_son_error_base_datos(mundo: Entorno) -> None:
     mundo.avisador.desenlace = None
 
-    _error(_lanzar(_carril("comprobacion")), 500, "error_bd")
+    _error(_lanzar(_carril("comprobacion")), 500, "error_base_datos")
 
 
 def test_falta_el_flujo_de_nova_es_error_configuracion(

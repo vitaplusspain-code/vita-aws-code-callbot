@@ -52,7 +52,7 @@ logging_utils.copy_config_to_registered_loggers(
     source_logger=logger, include={"core", "adapters"}
 )
 
-CODIGO_BASE_DATOS = "error_bd"
+CODIGO_BASE_DATOS = ErrorBaseDatos.codigo
 CODIGO_INTERNO = "error_interno"
 
 # código -> (estado HTTP, texto fijo). Nunca se devuelve `str(e)`.
