@@ -39,10 +39,12 @@ def test_llamada_ya_terminada_escala_como_fin_de_llamada() -> None:
     assert avisador.peticiones == [(CALL_ID, "ayuda", True)]
 
 
-def test_sin_llamada_reciente_no_escala() -> None:
+def test_sin_llamada_reciente_pide_reintento_porque_la_fila_puede_no_estar() -> None:
     servicio, llamadas, avisador = _servicio(lecturas=[None])
 
-    assert servicio.procesar(CONTACTO, "ayuda") is ResultadoEscalado.NO_APLICA
+    with pytest.raises(EscaladoEnCurso):
+        servicio.procesar(CONTACTO, "ayuda")
+
     assert avisador.peticiones == []
     assert len(llamadas.consultas) == 1
 
@@ -71,15 +73,92 @@ def test_carrera_con_el_fin_de_llamada_relee_una_vez_y_repite_como_fin() -> None
     assert len(llamadas.consultas) == 2
 
 
-def test_ya_escalada_con_la_llamada_aun_en_curso_no_repite() -> None:
+def test_reclamacion_huerfana_con_la_llamada_en_curso_se_retoma() -> None:
+    # La llamada sigue en curso, pero la reclamacion es vieja (la Lambda anterior
+    # murio): la repeticion pasa por la retoma de `escalar_checkin`.
     servicio, llamadas, avisador = _servicio(
+        lecturas=[(CALL_ID, False), (CALL_ID, False)],
+        resultados=[ResultadoEscalado.YA_ESCALADA, ResultadoEscalado.LLAMADA],
+    )
+
+    assert servicio.procesar(CONTACTO, "riesgo") is ResultadoEscalado.LLAMADA
+    assert avisador.peticiones == [
+        (CALL_ID, "riesgo", False),
+        (CALL_ID, "riesgo", True),
+    ]
+    assert len(llamadas.consultas) == 2
+
+
+def test_reclamacion_viva_con_la_llamada_en_curso_pide_reintento() -> None:
+    llamadas = LlamadasRecientesFalsas([(CALL_ID, False), (CALL_ID, False)])
+
+    class Avisador(AvisadorFalso):
+        def escalar_checkin(
+            self, call_id: str, motivo: object, *, desde_fin_llamada: bool = False
+        ) -> ResultadoEscalado:
+            if desde_fin_llamada:
+                raise EscaladoEnCurso("sigue")
+            return ResultadoEscalado.YA_ESCALADA
+
+    with pytest.raises(EscaladoEnCurso):
+        ServicioEscaladoNova(llamadas, Avisador()).procesar(CONTACTO, "riesgo")
+
+
+def test_aviso_ya_salido_con_la_llamada_en_curso_es_ya_escalada() -> None:
+    servicio, _, avisador = _servicio(
         lecturas=[(CALL_ID, False), (CALL_ID, False)],
         resultados=[ResultadoEscalado.YA_ESCALADA],
     )
 
     assert servicio.procesar(CONTACTO, "riesgo") is ResultadoEscalado.YA_ESCALADA
-    assert len(avisador.peticiones) == 1
-    assert len(llamadas.consultas) == 2
+    assert len(avisador.peticiones) == 2
+
+
+@pytest.mark.parametrize(
+    "resultado",
+    [
+        ResultadoEscalado.SIN_CONSENTIMIENTO,
+        ResultadoEscalado.SIN_CONTACTO,
+        ResultadoEscalado.FUERA_LISTA_BLANCA,
+        ResultadoEscalado.INTENTOS_AGOTADOS,
+        ResultadoEscalado.NO_APLICA,
+        ResultadoEscalado.SIN_PERSONA,
+    ],
+)
+def test_un_resultado_terminal_sin_aviso_se_registra_en_error_con_codigo_estable(
+    resultado: ResultadoEscalado, caplog: Any
+) -> None:
+    servicio, _, _ = _servicio(resultados=[resultado])
+
+    with caplog.at_level(logging.DEBUG):
+        assert servicio.procesar(CONTACTO, "riesgo") is resultado
+
+    (registro,) = [
+        r for r in caplog.records if r.getMessage() == "escalado_nova_sin_aviso"
+    ]
+    assert registro.levelno == logging.ERROR
+    assert registro.resultado == resultado.value  # type: ignore[attr-defined]
+    assert CONTACTO not in caplog.text and CALL_ID not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "resultado",
+    [
+        ResultadoEscalado.LLAMADA,
+        ResultadoEscalado.LLAMADA_SIN_REGISTRO,
+        ResultadoEscalado.YA_ESCALADA,
+        ResultadoEscalado.YA_AVISADA,
+    ],
+)
+def test_los_resultados_con_aviso_no_disparan_el_codigo_de_alarma(
+    resultado: ResultadoEscalado, caplog: Any
+) -> None:
+    servicio, _, _ = _servicio(lecturas=[(CALL_ID, True)], resultados=[resultado])
+
+    with caplog.at_level(logging.DEBUG):
+        servicio.procesar(CONTACTO, "riesgo")
+
+    assert "escalado_nova_sin_aviso" not in caplog.text
 
 
 def test_la_relectura_no_se_fia_de_otra_llamada() -> None:

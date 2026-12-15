@@ -258,3 +258,12 @@ def test_despertar_sin_configuracion_no_lanza(
     assert modulo.handler(
         {"accion": "despertar", "contacto": CONTACTO}, Contexto()
     ) == {"resultado": "error"}
+
+
+def test_sin_llamada_reciente_se_relanza_para_reintentar(
+    escalado: tuple[Any, AvisadorFalso],
+) -> None:
+    escalado[0].lecturas = [None]
+
+    with pytest.raises(EscaladoEnCurso):
+        modulo.handler(_escalar(), Contexto())
