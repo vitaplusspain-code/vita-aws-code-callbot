@@ -4,8 +4,8 @@ La invocan `nova-herramientas` y `nova-datos-sesion` con `InvocationType=Event`,
 sin nadie esperando (Lambda reintenta y, si agota, manda el evento a la cola de
 fallos). Dos cargas:
 
-- `{"accion": "escalar", "contacto", "motivo", "call_id", "origen"}`: resuelve
-  la llamada con la base (`call_id` es solo una pista que se ignora) y escala al
+- `{"accion": "escalar", "contacto", "motivo", "origen"}`: resuelve la llamada
+  con la base (un `call_id` en la carga, si llega, se ignora) y escala al
   familiar. Los fallos se relanzan (`ErrorBaseDatos`, `EscaladoEnCurso`,
   `ErrorCanal`, falta de configuración...) para que Lambda reintente: callar un
   fallo aquí es perder el aviso.
@@ -13,7 +13,8 @@ fallos). Dos cargas:
   la sesión con Aurora ya despierta (el nombre llega a los turnos siguientes).
   Nunca lanza: reintentarlo más tarde ya no sirve.
 
-Solo escala con `LLAMADAS_ACTIVAS=true`. Variables: `DB_*`, `CONNECT_*`,
+Con `LLAMADAS_ACTIVAS` distinto de `true` no hace nada (ni escala ni despierta).
+Variables: `DB_*`, `CONNECT_*`,
 `LISTA_BLANCA` y `LLAMADAS_ACTIVAS`. Sin datos personales en los logs.
 """
 
@@ -75,7 +76,9 @@ def _escalar(carga: dict[str, object]) -> dict[str, str]:
     if not es_uuid(carga.get("contacto")):
         return {"resultado": CARGA_INVALIDA}
     motivo, origen = carga.get("motivo"), carga.get("origen")
-    if motivo not in _MOTIVOS or origen not in _ORIGENES:
+    if not (isinstance(motivo, str) and motivo in _MOTIVOS):
+        return {"resultado": CARGA_INVALIDA}
+    if not (isinstance(origen, str) and origen in _ORIGENES):
         return {"resultado": CARGA_INVALIDA}
     if not llamadas_activas(os.environ):
         logger.warning("escalado_nova_desactivado")
@@ -96,6 +99,9 @@ def _despertar(carga: dict[str, object]) -> dict[str, str]:
     """Vuelve a escribir la sesión con Aurora despierta; nunca lanza."""
     if not es_uuid(carga.get("contacto")):
         return {"resultado": CARGA_INVALIDA}
+    if not llamadas_activas(os.environ):
+        logger.warning("escalado_nova_desactivado")
+        return {"resultado": ResultadoEscalado.NO_APLICA.value}
     try:
         resultado = _servicio_sesion().preparar(carga["contacto"]).value
     except Exception as error:  # falta de configuración, etc.
@@ -109,10 +115,11 @@ def _despertar(carga: dict[str, object]) -> dict[str, str]:
 @logger.inject_lambda_context(log_event=False)
 def handler(event: object, context: object) -> dict[str, str]:
     """Despacha la carga según `accion`; una carga rara no hace nada."""
-    accion = event.get("accion") if isinstance(event, dict) else None
-    if accion == ACCION_ESCALAR and isinstance(event, dict):
-        return _escalar(event)
-    if accion == ACCION_DESPERTAR and isinstance(event, dict):
-        return _despertar(event)
+    if isinstance(event, dict):
+        accion = event.get("accion")
+        if accion == ACCION_ESCALAR:
+            return _escalar(event)
+        if accion == ACCION_DESPERTAR:
+            return _despertar(event)
     logger.warning("escalado_nova_carga_no_reconocida")
     return {"resultado": CARGA_INVALIDA}

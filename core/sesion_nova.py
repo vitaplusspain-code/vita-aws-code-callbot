@@ -102,9 +102,7 @@ class SesionAsistente(Protocol):
 class ColaEscalado(Protocol):
     """Cola hacia la Lambda asíncrona de escalado (`InvocationType=Event`)."""
 
-    def encolar(
-        self, contacto_id: str, motivo: str, call_id: str | None, origen: str
-    ) -> None:
+    def encolar(self, contacto_id: str, motivo: str, origen: str) -> None:
         """Encola el escalado; lanza si no se pudo encolar."""
 
     def despertar(self, contacto_id: str) -> None:
@@ -200,13 +198,12 @@ class ServicioHerramientas:
         contacto_id: object,
         motivo: object,
         origen: OrigenEscalado = OrigenEscalado.FLUJO,
-        call_id: object = None,
     ) -> ResultadoHerramienta:
         """Valida el contacto y el motivo y encola el escalado.
 
         `en_curso` si se encoló; `no_aplica` si el contacto o el motivo no son
-        válidos; `error` si falla el encolado. `call_id` es solo una pista: la
-        Lambda asíncrona decide con lo que dice la base.
+        válidos; `error` si falla el encolado. El `call_id` no viaja: la Lambda
+        asíncrona lo saca de la base a partir del contacto.
         """
         if not es_uuid(contacto_id):
             logger.warning("nova_herramienta_contacto_invalido")
@@ -214,9 +211,8 @@ class ServicioHerramientas:
         if not isinstance(motivo, str) or motivo not in _MOTIVOS:
             logger.warning("nova_herramienta_motivo_invalido")
             return ResultadoHerramienta.NO_APLICA
-        pista = str(call_id).lower() if es_uuid(call_id) else None
         try:
-            self._cola.encolar(str(contacto_id).lower(), motivo, pista, origen.value)
+            self._cola.encolar(str(contacto_id).lower(), motivo, origen.value)
         except Exception as error:  # nunca lanza hacia el flujo ni el modelo
             logger.error(
                 "nova_herramienta_fallida", extra={"tipo": type(error).__name__}

@@ -13,8 +13,8 @@ No toca Aurora: valida el contacto y el motivo, invoca en asíncrono
 `nova-escalado` (unos 100 ms) y contesta `en_curso` sin esperar al aviso. Así una
 Aurora dormida no deja a la familia sin llamada. El resultado es `en_curso`,
 `no_aplica` o `error` (`avisado` ya no se devuelve); nunca lanza ni lleva datos
-personales. La pista `call_id` (atributo del contacto) viaja solo como pista: la
-Lambda asíncrona decide con la base. Solo encola con `LLAMADAS_ACTIVAS=true`.
+personales. El `call_id` no viaja: la Lambda asíncrona lo saca de la base.
+Solo encola con `LLAMADAS_ACTIVAS=true`.
 Variables de entorno: `CONNECT_INSTANCE_ID`, `LLAMADAS_ACTIVAS` y
 `ESCALADO_FUNCION_ARN`.
 """
@@ -62,7 +62,6 @@ class Solicitud:
     motivo: object
     instancia: str | None = None
     reconocida: bool = True
-    call_id: object = None
 
 
 def _argumentos_mcp(event: dict[str, object]) -> dict[str, object] | None:
@@ -72,14 +71,6 @@ def _argumentos_mcp(event: dict[str, object]) -> dict[str, object] | None:
         if isinstance(candidato, dict) and "llamada" in candidato:
             return candidato
     return None
-
-
-def _pista_call_id(event: dict[str, object]) -> object:
-    """`call_id` de los atributos del contacto, si viene (solo una pista)."""
-    detalle = event.get("Details")
-    datos = detalle.get("ContactData") if isinstance(detalle, dict) else None
-    atributos = datos.get("Attributes") if isinstance(datos, dict) else None
-    return atributos.get("call_id") if isinstance(atributos, dict) else None
 
 
 def solicitud_de_evento(event: object) -> Solicitud:
@@ -99,9 +90,7 @@ def solicitud_de_evento(event: object) -> Solicitud:
         if accion != ACCION_EMERGENCIA:
             return Solicitud(True, None, None, reconocida=False)
         instancia, contacto = contacto_de_evento(event)
-        return Solicitud(
-            True, contacto, MOTIVO_EMERGENCIA, instancia, call_id=_pista_call_id(event)
-        )
+        return Solicitud(True, contacto, MOTIVO_EMERGENCIA, instancia)
     argumentos = _argumentos_mcp(event)
     if argumentos is None:
         return Solicitud(False, None, None, reconocida=False)
@@ -144,9 +133,7 @@ def _resolver(solicitud: Solicitud) -> ResultadoHerramienta:
         logger.warning("nova_herramienta_desactivada")
         return ResultadoHerramienta.NO_APLICA
     origen = OrigenEscalado.FLUJO if solicitud.desde_flujo else OrigenEscalado.MCP
-    return _servicio().escalar(
-        solicitud.contacto, solicitud.motivo, origen, solicitud.call_id
-    )
+    return _servicio().escalar(solicitud.contacto, solicitud.motivo, origen)
 
 
 @logger.inject_lambda_context(log_event=False)

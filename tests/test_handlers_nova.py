@@ -188,27 +188,17 @@ def test_emergencia_del_flujo_encola_con_riesgo_y_responde_en_curso(
     respuesta = tools_mod.handler(_flujo("emergencia"), Contexto())
 
     assert respuesta == {"resultado": "en_curso"}
-    assert herramientas.encoladas == [(CONTACTO, "riesgo", None, "flujo")]
+    assert herramientas.encoladas == [(CONTACTO, "riesgo", "flujo")]
 
 
-def test_emergencia_del_flujo_pasa_la_pista_del_call_id(
-    herramientas: ColaFalsa,
-) -> None:
+def test_el_call_id_de_los_atributos_no_viaja(herramientas: ColaFalsa) -> None:
     evento = _flujo("emergencia")
     evento["Details"]["ContactData"]["Attributes"] = {"call_id": CALL_ID}
 
     tools_mod.handler(evento, Contexto())
 
-    assert herramientas.encoladas == [(CONTACTO, "riesgo", CALL_ID, "flujo")]
-
-
-@pytest.mark.parametrize("atributos", [None, "x", {}, {"call_id": 3}, {"call_id": "x"}])
-def test_una_pista_rara_se_ignora(herramientas: ColaFalsa, atributos: Any) -> None:
-    evento = _flujo("emergencia")
-    evento["Details"]["ContactData"]["Attributes"] = atributos
-
-    assert tools_mod.handler(evento, Contexto()) == {"resultado": "en_curso"}
-    assert herramientas.encoladas[0][2] is None
+    assert herramientas.encoladas == [(CONTACTO, "riesgo", "flujo")]
+    assert not hasattr(tools_mod.Solicitud, "call_id")
 
 
 def test_emergencia_de_instancia_ajena_no_encola(herramientas: ColaFalsa) -> None:
@@ -236,7 +226,7 @@ def test_mcp_encola_con_origen_mcp_y_devuelve_texto(herramientas: ColaFalsa) -> 
     respuesta = tools_mod.handler({"motivo": "caida", "llamada": CONTACTO}, Contexto())
 
     assert respuesta == "en_curso"
-    assert herramientas.encoladas == [(CONTACTO, "caida", None, "mcp")]
+    assert herramientas.encoladas == [(CONTACTO, "caida", "mcp")]
 
 
 def test_mcp_motivo_invalido_es_no_aplica(herramientas: ColaFalsa) -> None:

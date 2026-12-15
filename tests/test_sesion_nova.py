@@ -152,25 +152,15 @@ def test_escalar_encola_y_responde_en_curso(motivo: str) -> None:
     resultado = servicio.escalar(CONTACTO.upper(), motivo)
 
     assert resultado is ResultadoHerramienta.EN_CURSO
-    assert cola.encoladas == [(CONTACTO, motivo, None, "flujo")]
+    assert cola.encoladas == [(CONTACTO, motivo, "flujo")]
 
 
-def test_escalar_lleva_el_origen_y_la_pista_del_call_id() -> None:
+def test_escalar_lleva_el_origen() -> None:
     servicio, cola = _herramientas()
 
-    servicio.escalar(CONTACTO, "ayuda", OrigenEscalado.MCP, CALL_ID.upper())
+    servicio.escalar(CONTACTO, "ayuda", OrigenEscalado.MCP)
 
-    assert cola.encoladas == [(CONTACTO, "ayuda", CALL_ID, "mcp")]
-
-
-@pytest.mark.parametrize("pista", ["no-uuid", "", 5, {}, None])
-def test_escalar_descarta_una_pista_invalida(pista: object) -> None:
-    servicio, cola = _herramientas()
-
-    assert servicio.escalar(CONTACTO, "ayuda", call_id=pista) is (
-        ResultadoHerramienta.EN_CURSO
-    )
-    assert cola.encoladas[0][2] is None
+    assert cola.encoladas == [(CONTACTO, "ayuda", "mcp")]
 
 
 @pytest.mark.parametrize("motivo", ["inventado", "", "RIESGO", None, 3, "ayuda "])

@@ -55,15 +55,13 @@ class ColaFalsa:
 
     error_encolar: Exception | None = None
     error_despertar: Exception | None = None
-    encoladas: list[tuple[str, str, str | None, str]] = field(default_factory=list)
+    encoladas: list[tuple[str, str, str]] = field(default_factory=list)
     despertadas: list[str] = field(default_factory=list)
 
-    def encolar(
-        self, contacto_id: str, motivo: str, call_id: str | None, origen: str
-    ) -> None:
+    def encolar(self, contacto_id: str, motivo: str, origen: str) -> None:
         if self.error_encolar:
             raise self.error_encolar
-        self.encoladas.append((contacto_id, motivo, call_id, origen))
+        self.encoladas.append((contacto_id, motivo, origen))
 
     def despertar(self, contacto_id: str) -> None:
         self.despertadas.append(contacto_id)

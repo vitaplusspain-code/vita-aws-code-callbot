@@ -92,15 +92,12 @@ class ColaEscaladoLambda:
             raise ErrorConfiguracion(f"{VARIABLE_ARN} no es un ARN de Lambda.")
         return cls(boto3.client("lambda", region_name=region, config=config), arn)
 
-    def encolar(
-        self, contacto_id: str, motivo: str, call_id: str | None, origen: str
-    ) -> None:
+    def encolar(self, contacto_id: str, motivo: str, origen: str) -> None:
         """Encola el escalado; lanza `ErrorCanal` si Lambda no lo acepta."""
         carga = _carga(
             accion="escalar",
             contacto=contacto_id,
             motivo=motivo,
-            call_id=call_id,
             origen=origen,
         )
         try:

@@ -18,7 +18,6 @@ from core.sesion_nova import ColaEscalado
 
 ARN = "arn:aws:lambda:eu-central-1:123456789012:function:vita-dev-callbot-nova-escalado"
 CONTACTO = "5f0a9c2e-7777-4888-9999-aaaabbbbcccc"
-CALL_ID = "44444444-4444-4444-4444-444444444444"
 
 
 def _cliente() -> Any:
@@ -46,31 +45,29 @@ def test_encolar_invoca_en_asincrono_con_la_carga_del_contrato() -> None:
             "accion": "escalar",
             "contacto": CONTACTO,
             "motivo": "riesgo",
-            "call_id": CALL_ID,
             "origen": "flujo",
         }
         stub.add_response("invoke", {"StatusCode": 202}, _esperada(carga))
 
-        ColaEscaladoLambda(cliente, ARN).encolar(CONTACTO, "riesgo", CALL_ID, "flujo")
+        ColaEscaladoLambda(cliente, ARN).encolar(CONTACTO, "riesgo", "flujo")
 
         stub.assert_no_pending_responses()
 
 
-def test_encolar_sin_pista_manda_call_id_nulo() -> None:
+def test_la_carga_de_escalar_no_lleva_call_id() -> None:
+    # La base manda: el `call_id` sale de la llamada del contacto, no del evento.
     cliente = _cliente()
+    enviados: list[dict[str, Any]] = []
+    cliente.meta.events.register(
+        "provide-client-params.lambda.Invoke",
+        lambda params, **_: enviados.append(json.loads(params["Payload"])),
+    )
     with Stubber(cliente) as stub:
-        carga = {
-            "accion": "escalar",
-            "contacto": CONTACTO,
-            "motivo": "ayuda",
-            "call_id": None,
-            "origen": "mcp",
-        }
-        stub.add_response("invoke", {"StatusCode": 202}, _esperada(carga))
+        stub.add_response("invoke", {"StatusCode": 202})
 
-        ColaEscaladoLambda(cliente, ARN).encolar(CONTACTO, "ayuda", None, "mcp")
+        ColaEscaladoLambda(cliente, ARN).encolar(CONTACTO, "ayuda", "mcp")
 
-        stub.assert_no_pending_responses()
+    assert "call_id" not in enviados[0]
 
 
 def test_encolar_con_error_de_aws_lanza_error_canal_sin_datos(
@@ -80,7 +77,7 @@ def test_encolar_con_error_de_aws_lanza_error_canal_sin_datos(
     with Stubber(cliente) as stub:
         stub.add_client_error("invoke", "AccessDeniedException", CONTACTO)
         with caplog.at_level(logging.INFO), pytest.raises(ErrorCanal) as info:
-            ColaEscaladoLambda(cliente, ARN).encolar(CONTACTO, "riesgo", None, "flujo")
+            ColaEscaladoLambda(cliente, ARN).encolar(CONTACTO, "riesgo", "flujo")
 
     assert CONTACTO not in str(info.value) and CONTACTO not in caplog.text
     assert ARN not in caplog.text
@@ -93,7 +90,7 @@ def test_encolar_con_error_de_red_lanza_error_canal() -> None:
             raise ConnectTimeoutError(endpoint_url="https://x")
 
     with pytest.raises(ErrorCanal):
-        ColaEscaladoLambda(Roto(), ARN).encolar(CONTACTO, "riesgo", None, "flujo")
+        ColaEscaladoLambda(Roto(), ARN).encolar(CONTACTO, "riesgo", "flujo")
 
 
 def test_encolar_con_estado_inesperado_lanza_error_canal() -> None:
@@ -101,7 +98,7 @@ def test_encolar_con_estado_inesperado_lanza_error_canal() -> None:
     with Stubber(cliente) as stub:
         stub.add_response("invoke", {"StatusCode": 200}, None)
         with pytest.raises(ErrorCanal):
-            ColaEscaladoLambda(cliente, ARN).encolar(CONTACTO, "riesgo", None, "flujo")
+            ColaEscaladoLambda(cliente, ARN).encolar(CONTACTO, "riesgo", "flujo")
 
 
 def test_despertar_invoca_con_la_carga_del_contrato() -> None:

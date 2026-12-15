@@ -34,7 +34,6 @@ def _escalar(**cambios: Any) -> dict[str, Any]:
         "accion": "escalar",
         "contacto": CONTACTO,
         "motivo": "riesgo",
-        "call_id": CALL_ID,
         "origen": "flujo",
     }
     return {**carga, **cambios}
@@ -81,7 +80,7 @@ def test_escalar_resuelve_la_llamada_y_escala(
     assert escalado[1].peticiones == [(CALL_ID, "riesgo", False)]
 
 
-def test_escalar_no_se_fia_de_la_pista_del_evento(
+def test_una_carga_antigua_con_call_id_se_acepta_y_se_ignora(
     escalado: tuple[Any, AvisadorFalso],
 ) -> None:
     otra = "99999999-9999-4999-8999-999999999999"
@@ -89,24 +88,6 @@ def test_escalar_no_se_fia_de_la_pista_del_evento(
     modulo.handler(_escalar(call_id=otra), Contexto())
 
     assert escalado[1].peticiones[0][0] == CALL_ID
-
-
-@pytest.mark.parametrize("call_id", [None, "no-uuid", 5])
-def test_la_pista_es_opcional_y_no_se_valida_de_mas(
-    escalado: tuple[Any, AvisadorFalso], call_id: Any
-) -> None:
-    assert modulo.handler(_escalar(call_id=call_id), Contexto()) == {
-        "resultado": "llamada"
-    }
-
-
-def test_escalar_sin_la_clave_call_id_funciona(
-    escalado: tuple[Any, AvisadorFalso],
-) -> None:
-    carga = _escalar()
-    del carga["call_id"]
-
-    assert modulo.handler(carga, Contexto()) == {"resultado": "llamada"}
 
 
 @pytest.mark.parametrize(
@@ -122,6 +103,11 @@ def test_escalar_sin_la_clave_call_id_funciona(
         _escalar(motivo="inventado"),
         _escalar(motivo=3),
         _escalar(origen="otro"),
+        _escalar(motivo=["riesgo"]),
+        _escalar(motivo={}),
+        _escalar(origen=["flujo"]),
+        _escalar(origen=None),
+        _escalar(contacto=["x"]),
         {"accion": "despertar"},
     ],
 )
@@ -267,3 +253,22 @@ def test_sin_llamada_reciente_se_relanza_para_reintentar(
 
     with pytest.raises(EscaladoEnCurso):
         modulo.handler(_escalar(), Contexto())
+
+
+@pytest.mark.parametrize("valor", [None, "", "false"])
+def test_despertar_respeta_llamadas_activas(
+    despertar: tuple[RepositorioNovaFalso, SesionFalsa],
+    monkeypatch: pytest.MonkeyPatch,
+    valor: str | None,
+) -> None:
+    if valor is None:
+        monkeypatch.delenv("LLAMADAS_ACTIVAS")
+    else:
+        monkeypatch.setenv("LLAMADAS_ACTIVAS", valor)
+
+    respuesta = modulo.handler(
+        {"accion": "despertar", "contacto": CONTACTO}, Contexto()
+    )
+
+    assert respuesta == {"resultado": "no_aplica"}
+    assert despertar[0].orden == [] and despertar[1].escritas == []
