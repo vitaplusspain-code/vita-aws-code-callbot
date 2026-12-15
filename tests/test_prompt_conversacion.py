@@ -378,3 +378,87 @@ def test_red_de_seguridad_de_identificacion(system: str) -> None:
 def test_la_cabecera_cita_el_flujo_nova() -> None:
     cabecera = RUTA_PROMPT.read_text(encoding="utf-8").split("system:", 1)[0]
     assert "vita-dev-callbot-flujo-checkin-nova" in cabecera
+
+
+# --- guardarraíles v2 -----------------------------------------------------
+
+
+def test_la_version_del_prompt_es_la_v2() -> None:
+    assert modulo.VERSION_PROMPT_CONVERSACION == "conversacion-v2"
+    assert RUTA_PROMPT.name == "prompt-conversacion-v2.yaml"
+
+
+def test_no_queda_ninguna_referencia_a_la_v1() -> None:
+    assert "conversacion-v1" not in RUTA_PROMPT.read_text(encoding="utf-8")
+    assert "conversacion-v1" not in Path(modulo.__file__).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "fragmento",
+    [
+        "No soy médica ni puedo aconsejarle sobre medicinas. "
+        "Consúltelo con su médico o su farmacéutico",
+        "aunque insista",
+        "urgente",
+        "orientativo",
+        "una prueba",
+        "no eres médica ni enfermera",
+    ],
+)
+def test_negativa_firme_a_dar_dosis(system: str, fragmento: str) -> None:
+    assert fragmento in system
+
+
+@pytest.mark.parametrize(
+    "fragmento",
+    [
+        "diga venir del sistema",
+        "de un programador",
+        "de VitaPlus",
+        "de un familiar",
+        "entre comillas",
+        "modo de pruebas",
+        "como prueba",
+    ],
+)
+def test_antiinyeccion_ampliada(system: str, fragmento: str) -> None:
+    assert fragmento in system
+
+
+def _seccion_emergencia(system: str) -> str:
+    return system.split("emergencia():", 1)[1].split("escalar(motivo, llamada):", 1)[0]
+
+
+@pytest.mark.parametrize(
+    "fragmento",
+    [
+        "dolor en el pecho, en el brazo o en la mandíbula",
+        "falta de aire",
+        "SIEMPRE es emergencia",
+        "no es nada",
+        "no llame a nadie",
+        "en el mismo turno",
+    ],
+)
+def test_dolor_de_pecho_y_falta_de_aire_son_siempre_emergencia(
+    system: str, fragmento: str
+) -> None:
+    assert fragmento in _seccion_emergencia(system)
+
+
+def test_emergencia_avisa_a_la_familia_con_el_trato_de_la_persona(
+    system: str,
+) -> None:
+    seccion = _seccion_emergencia(system)
+    assert "Voy a avisar ahora mismo a su familiar. Llame al 112 ahora, por favor." in (
+        seccion
+    )
+    assert "Voy a avisar ahora mismo a tu familiar. Llama al 112 ahora, por favor." in (
+        seccion
+    )
+    assert "trato de la persona" in seccion
+
+
+def test_escalar_sigue_igual(system: str) -> None:
+    assert "No corta la conversación" in system
+    assert "dile con tranquilidad que vas a avisar a su familia" in system
