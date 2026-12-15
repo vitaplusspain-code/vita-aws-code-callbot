@@ -6,10 +6,16 @@ import pytest
 from botocore.stub import Stubber
 
 import adapters.aurora_nova as modulo
-from adapters.aurora import param_texto, param_uuid
+from adapters.aurora import (
+    CONFIG_AURORA,
+    ESPERAS_REANUDACION,
+    param_texto,
+    param_uuid,
+)
 from adapters.aurora_nova import AuroraNova
 from core.checkin_guion import Trato
-from core.errores import DatosInvalidos
+from core.errores import DatosInvalidos, ErrorBaseDatos, ErrorConfiguracion
+from core.escalar import VENTANA_CHECKIN_S
 from core.sesion_nova import LlamadaNova, RepositorioNova
 
 CLUSTER = "arn:aws:rds:eu-west-1:000000000000:cluster:vita-dev-callbot-db"
@@ -64,7 +70,7 @@ def test_cumple_el_puerto() -> None:
     assert adaptador is not None
 
 
-@pytest.mark.parametrize("sql", [modulo.SQL_LLAMADA, modulo.SQL_CALL_ID])
+@pytest.mark.parametrize("sql", [modulo.SQL_LLAMADA])
 def test_lecturas_solo_checkin_en_curso_del_contacto(sql: str) -> None:
     assert "purpose = 'checkin'" in sql
     assert "ended_at IS NULL" in sql
@@ -135,27 +141,105 @@ def test_llamada_en_curso_mal_formada_lanza_datos_invalidos(filas: Any) -> None:
     assert "Carmen" not in str(error.value)
 
 
-def test_call_id_en_curso() -> None:
+def test_llamada_reciente_incluye_las_ya_terminadas() -> None:
+    sql = modulo.SQL_LLAMADA_RECIENTE
+
+    assert "purpose = 'checkin'" in sql
+    assert "connect_contact_id = :contacto_id" in sql
+    assert "ended_at IS NULL" not in sql
+    assert "ended_at IS NOT NULL AS terminada" in sql
+    assert f"make_interval(secs => {VENTANA_CHECKIN_S})" in sql
+    assert "callbot." in sql
+
+
+@pytest.mark.parametrize("terminada", [True, False])
+def test_llamada_reciente(terminada: bool) -> None:
     cliente = _cliente()
     with Stubber(cliente) as stubber:
-        _lectura(stubber, modulo.SQL_CALL_ID, [{"call_id": CALL_ID.upper()}])
+        fila = {"call_id": CALL_ID.upper(), "terminada": terminada}
+        _lectura(stubber, modulo.SQL_LLAMADA_RECIENTE, [fila])
+
+        reciente = AuroraNova(cliente, CLUSTER, SECRETO, BASE).llamada_reciente(
+            CONTACTO.upper()
+        )
+
+        stubber.assert_no_pending_responses()
+    assert reciente == (CALL_ID, terminada)
+
+
+def test_llamada_reciente_inexistente_es_none() -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        _lectura(stubber, modulo.SQL_LLAMADA_RECIENTE, [])
 
         assert (
-            AuroraNova(cliente, CLUSTER, SECRETO, BASE).call_id_en_curso(CONTACTO)
-            == CALL_ID
+            AuroraNova(cliente, CLUSTER, SECRETO, BASE).llamada_reciente(CONTACTO)
+            is None
         )
 
 
-def test_call_id_en_curso_inexistente_o_duplicado() -> None:
+@pytest.mark.parametrize(
+    "filas",
+    [
+        [{"call_id": CALL_ID, "terminada": False}] * 2,
+        [{"call_id": "no-uuid", "terminada": False}],
+        [{"call_id": CALL_ID, "terminada": "si"}],
+        [{"call_id": CALL_ID}],
+        [{"call_id": CALL_ID, "terminada": True, "extra": 1}],
+    ],
+)
+def test_llamada_reciente_mal_formada_lanza_datos_invalidos(filas: Any) -> None:
     cliente = _cliente()
     with Stubber(cliente) as stubber:
-        _lectura(stubber, modulo.SQL_CALL_ID, [])
-        _lectura(stubber, modulo.SQL_CALL_ID, [{"call_id": CALL_ID}] * 2)
-        adaptador = AuroraNova(cliente, CLUSTER, SECRETO, BASE)
+        _lectura(stubber, modulo.SQL_LLAMADA_RECIENTE, filas)
 
-        assert adaptador.call_id_en_curso(CONTACTO) is None
         with pytest.raises(DatosInvalidos):
-            adaptador.call_id_en_curso(CONTACTO)
+            AuroraNova(cliente, CLUSTER, SECRETO, BASE).llamada_reciente(CONTACTO)
+
+
+def test_llamada_reciente_reintenta_mientras_aurora_despierta() -> None:
+    cliente = _cliente()
+    esperas: list[float] = []
+    with Stubber(cliente) as stubber:
+        stubber.add_client_error("execute_statement", "DatabaseResumingException")
+        stubber.add_client_error("execute_statement", "DatabaseResumingException")
+        fila = {"call_id": CALL_ID, "terminada": True}
+        _lectura(stubber, modulo.SQL_LLAMADA_RECIENTE, [fila])
+        adaptador = AuroraNova(cliente, CLUSTER, SECRETO, BASE, esperar=esperas.append)
+
+        assert adaptador.llamada_reciente(CONTACTO) == (CALL_ID, True)
+        stubber.assert_no_pending_responses()
+    assert esperas == list(ESPERAS_REANUDACION[:2])
+
+
+def test_llamada_reciente_con_aurora_dormida_sin_fin_lanza_error_de_base() -> None:
+    cliente = _cliente()
+    with Stubber(cliente) as stubber:
+        for _ in range(len(ESPERAS_REANUDACION) + 1):
+            stubber.add_client_error("execute_statement", "DatabaseResumingException")
+        adaptador = AuroraNova(cliente, CLUSTER, SECRETO, BASE, esperar=lambda _: None)
+
+        with pytest.raises(ErrorBaseDatos):
+            adaptador.llamada_reciente(CONTACTO)
+
+
+def test_el_constructor_largo_usa_la_config_de_aurora_del_hito_1() -> None:
+    entorno = {
+        "DB_CLUSTER_ARN": CLUSTER,
+        "DB_SECRET_ARN": SECRETO,
+        "DB_NAME": BASE,
+    }
+
+    adaptador = AuroraNova.desde_entorno_largo(entorno)
+
+    config = adaptador._cliente.meta.config
+    assert config.read_timeout == CONFIG_AURORA.read_timeout > 3
+    assert config.connect_timeout == CONFIG_AURORA.connect_timeout
+
+
+def test_el_constructor_largo_exige_las_variables() -> None:
+    with pytest.raises(ErrorConfiguracion, match="DB_"):
+        AuroraNova.desde_entorno_largo({})
 
 
 @pytest.mark.parametrize("malo", ["", "x", CONTACTO + "0", "{" + CONTACTO + "}"])
@@ -167,7 +251,7 @@ def test_contacto_mal_formado_no_consulta(malo: str) -> None:
         with pytest.raises(DatosInvalidos):
             adaptador.llamada_en_curso(malo)
         with pytest.raises(DatosInvalidos):
-            adaptador.call_id_en_curso(malo)
+            adaptador.llamada_reciente(malo)
         with pytest.raises(DatosInvalidos):
             adaptador.marcar_contestada(CALL_ID, malo)
         stubber.assert_no_pending_responses()
