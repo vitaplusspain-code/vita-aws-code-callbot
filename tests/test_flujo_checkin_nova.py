@@ -273,10 +273,16 @@ def test_emergencia_invoca_la_lambda_y_decide_si_avisa_a_la_familia(
 
     avisado = _compare(acciones, "$.External.resultado")
     assert herramienta["Transitions"]["NextAction"] == avisado["Identifier"]
-    assert set(_por_valor(avisado)) == {"avisado"}
+    assert set(_por_valor(avisado)) == {"en_curso", "avisado"}
+    # `avisado` ya no se devuelve, pero el flujo lo sigue aceptando.
+    assert len(set(_por_valor(avisado).values())) == 1
 
-    con_familia, fin = _texto_y_siguiente(acciones, _por_valor(avisado)["avisado"])
-    assert "Avisamos a su familia" in con_familia
+    con_familia, fin = _texto_y_siguiente(acciones, _por_valor(avisado)["en_curso"])
+    assert con_familia == (
+        "Estamos avisando a su familia. Si es grave, llame ahora al 112. "
+        "Si piensa en hacerse daño, llame al 024. Hasta luego."
+    )
+    assert "Avisamos" not in con_familia
     assert acciones[fin]["Type"] == "DisconnectParticipant"
 
     # Cualquier otro resultado y los errores: solo el 112 y el 024.
@@ -290,6 +296,19 @@ def test_emergencia_invoca_la_lambda_y_decide_si_avisa_a_la_familia(
         assert "112" in texto
         assert "024" in texto
         assert "llame" in texto  # de usted
+
+
+def test_sin_resultado_conocido_la_salida_por_defecto_acaba_en_el_112(
+    acciones: Acciones,
+) -> None:
+    compare = _compare(acciones, "$.External.resultado")
+    por_defecto = compare["Transitions"]["NextAction"]
+    sin_coincidencia = compare["Transitions"]["Errors"][0]["NextAction"]
+
+    assert por_defecto == sin_coincidencia
+    assert por_defecto not in _por_valor(compare).values()
+    texto, _ = _texto_y_siguiente(acciones, por_defecto)
+    assert "112" in texto and "familia" not in texto
 
 
 def test_complete_va_a_la_despedida_con_el_112(acciones: Acciones) -> None:
