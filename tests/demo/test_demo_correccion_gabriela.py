@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 SQL = Path(__file__).resolve().parents[2] / "demo" / "correccion-gabriela-1-1-0.sql"
 MAYOR_ANTONIO = "d3e00000-0000-4000-8000-000000000012"
 MAYOR_GABRIELA = "d3e00000-0000-4000-8000-000000000014"
@@ -132,3 +134,76 @@ def test_sin_cast_de_dos_puntos_dobles() -> None:
 
     assert "::" not in texto
     assert "CAST(" in texto
+
+
+# -- Simulación de las restricciones UNIQUE sobre callbot_alert_contact -------
+
+_UUID = r"CAST\('(d3e00000-[0-9a-f-]+)' AS uuid\)"
+_UPDATE_PRIORIDAD = re.compile(
+    rf"UPDATE callbot\.callbot_alert_contact SET priority = (\d).*"
+    rf"WHERE person_id = {_UUID} AND account_id = {_UUID}"
+)
+_INSERT_CONTACTO = re.compile(
+    rf"INSERT INTO callbot\.callbot_alert_contact .* VALUES \({_UUID}, {_UUID}, "
+    r"(\d), '[^']*'\) ON CONFLICT DO NOTHING"
+)
+
+
+def _estado_demo_antigua() -> dict[tuple[str, str], int]:
+    """(persona, cuenta) -> prioridad, como la demo anterior: cada familiar en 1."""
+    return {
+        (
+            f"d3e00000-0000-4000-8000-0000000000{m}",
+            f"d3e00000-0000-4000-8000-0000000000{f}",
+        ): 1
+        for m, f in (("11", "21"), ("12", "22"), ("13", "23"))
+    }
+
+
+def _viola_unicidad(estado: dict[tuple[str, str], int], clave, prioridad) -> bool:
+    return any(
+        k != clave and k[0] == clave[0] and p == prioridad for k, p in estado.items()
+    )
+
+
+def _aplicar_fichero(estado: dict[tuple[str, str], int]) -> None:
+    for s in _sentencias():
+        if (m := _UPDATE_PRIORIDAD.search(s)) is not None:
+            prioridad, persona, cuenta = int(m[1]), m[2], m[3]
+            if (persona, cuenta) in estado:
+                assert not _viola_unicidad(estado, (persona, cuenta), prioridad)
+                estado[(persona, cuenta)] = prioridad
+        elif (m := _INSERT_CONTACTO.search(s)) is not None:
+            persona, cuenta, prioridad = m[1], m[2], int(m[3])
+            existe = (persona, cuenta) in estado
+            if not existe and not _viola_unicidad(estado, (persona, cuenta), prioridad):
+                estado[(persona, cuenta)] = prioridad
+
+
+@pytest.mark.parametrize("veces", [1, 2])
+def test_sobre_la_demo_antigua_gabriela_queda_en_1_y_los_antiguos_en_2(
+    veces: int,
+) -> None:
+    estado = _estado_demo_antigua()
+
+    for _ in range(veces):
+        _aplicar_fichero(estado)
+
+    for persona in IDS_MAYORES:
+        assert estado[(persona, CUENTA_GABRIELA)] == 1
+    antiguos = {k: p for k, p in estado.items() if k[1] != CUENTA_GABRIELA}
+    assert len(antiguos) == 3
+    assert set(antiguos.values()) == {2}
+    assert len(estado) == 7
+
+
+def test_sin_los_update_primero_el_insert_de_gabriela_quedaria_tapado() -> None:
+    """Prueba el simulador: si no se liberase la prioridad 1, no entraría Gabriela."""
+    estado = _estado_demo_antigua()
+    for s in _sentencias():
+        if (m := _INSERT_CONTACTO.search(s)) is not None:
+            persona, cuenta, prioridad = m[1], m[2], int(m[3])
+            if not _viola_unicidad(estado, (persona, cuenta), prioridad):
+                estado.setdefault((persona, cuenta), prioridad)
+
+    assert (IDS_MAYORES[0], CUENTA_GABRIELA) not in estado

@@ -21,7 +21,9 @@
 -- emergencias); Fran, Tomas y Jaime son de prioridad 2 y comparten movil con su
 -- persona mayor. Dolores (14, de usted) tiene el movil de Gabriela.
 --
--- Para una base ya cargada con la demo anterior: correccion-gabriela-1-1-0.sql.
+-- ATENCION: NO recargar datos-demo.sql sobre la base actual (ya cargada con la demo
+-- anterior): los ON CONFLICT DO NOTHING taparian los cambios (Gabriela no entraria
+-- en prioridad 1). Usa correccion-gabriela-1-1-0.sql.
 -- Reaplicable: ON CONFLICT DO NOTHING (o WHERE NOT EXISTS en el consentimiento).
 -- Si cambias un movil despues de cargarlo, no se actualiza: borra esas filas antes.
 -- Todas las personas arrancan en reposo: call_time NULL (el lanzador no llama a quien no tiene hora):

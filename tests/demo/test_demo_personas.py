@@ -157,3 +157,10 @@ def test_el_catalogo_de_demo_tiene_todos_los_indicadores_del_checkin() -> None:
     }
 
     assert esperados <= en_catalogo
+
+
+def test_datos_de_demo_avisa_de_no_recargarlo_sobre_la_base_actual() -> None:
+    cabecera = SQL_DEMO.read_text(encoding="utf-8").split("\n\n")[0]
+
+    assert "NO recargar datos-demo.sql sobre la base actual" in cabecera
+    assert "correccion-gabriela-1-1-0.sql" in cabecera
