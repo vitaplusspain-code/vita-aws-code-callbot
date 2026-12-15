@@ -194,7 +194,7 @@ def test_los_datos_de_la_demo_arrancan_en_reposo_sin_hora() -> None:
     texto = ruta.read_text(encoding="utf-8")
 
     assert "03:00" not in texto
-    assert texto.count("NULL, NULL, 'usted'") + texto.count("NULL, NULL, 'tu'") == 3
+    assert texto.count("NULL, NULL, 'usted'") + texto.count("NULL, NULL, 'tu'") == 4
 
 
 # -- Hito 1 ----------------------------------------------------------------
@@ -358,11 +358,8 @@ def test_compania_prepara_la_base_e_invoca_el_lanzador() -> None:
         rds,
         "UPDATE callbot.callbot_profile SET call_time = NULL, "
         "updated_at = now() WHERE person_id IN "
-        "(CAST(:o0 AS uuid), CAST(:o1 AS uuid))",
-        [
-            _uuid_param("o0", otras[0]),
-            _uuid_param("o1", otras[1]),
-        ],
+        "(CAST(:o0 AS uuid), CAST(:o1 AS uuid), CAST(:o2 AS uuid))",
+        [_uuid_param(f"o{i}", otra) for i, otra in enumerate(otras)],
     )
     for sql in acciones._SQL_BORRAR_CHECKIN:
         _esperar(rds, sql, elegida)
