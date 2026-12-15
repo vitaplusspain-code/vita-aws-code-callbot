@@ -18,15 +18,15 @@ Pantalla de Streamlit para lanzar los dos hitos y los protocolos P2 a P4 contra 
 - **Llamadas `nova-v1` (hito 2):** además enseñan resumen, temas de seguimiento, observaciones (indicador, valor y frase) y señales de riesgo, y un desplegable «Transcripción» (turnos Mayor / VITA, solo `CUSTOMER` es el mayor) leído del JSON de Contact Lens en S3; si aún no ha llegado sale un aviso con botón «Refrescar». Con autolesión no se enseña ninguna frase ni la transcripción.
 - La transcripción necesita la variable opcional `TRANSCRIPCIONES_BUCKET` (añádela a `demo/.env.local`; sin ella el desplegable no sale) y permiso `s3:GetObject` sobre esa clave.
 
-Las personas mayores y sus datos son inventados; los familiares (Fran, Tomás y Jaime) son quienes hacen la demo, y sus móviles son los únicos datos reales. En pantalla nunca sale un número de teléfono; sí salen las frases literales que dice quien contesta, porque son lo vistoso del hito 2.
+Las personas mayores y sus datos son inventados; los familiares (Fran, Tomás, Jaime y Gabriela) son quienes hacen la demo, y sus móviles son los únicos datos reales. En pantalla nunca sale un número de teléfono; sí salen las frases literales que dice quien contesta, porque son lo vistoso del hito 2.
 
 ## Qué hace con las demás personas de la demo (hito 2)
 
 El lanzador es **global**: llama a cualquier persona de la base de dev que tenga su `call_time` en la ventana (desde su hora hasta 30 min después, franja de las 24 h en el MVP, de 00:00 a 23:59; ver más abajo); lo único que lo limita es la lista blanca de móviles. Para que solo suene el móvil elegido entre las personas de la demo:
 
 - la elegida pasa a `call_time` = hora de la base en Madrid, un minuto antes (con el inicio de la franja como mínimo), y `call_days = NULL` (todos los días); al terminar el lanzador, aunque falle, se devuelve al reposo (`call_time = NULL`);
-- las otras dos personas de la demo pasan a `call_time = NULL` (reposo): el lanzador solo lee y reserva perfiles con hora, así que no se las llama a ninguna hora, con cualquier franja (no hace falta migración);
-- `datos-demo.sql` ya arranca a las tres en reposo (`call_time = NULL`).
+- las otras tres personas de la demo pasan a `call_time = NULL` (reposo): el lanzador solo lee y reserva perfiles con hora, así que no se las llama a ninguna hora, con cualquier franja (no hace falta migración);
+- `datos-demo.sql` ya arranca a las cuatro en reposo (`call_time = NULL`).
 
 Decisión 60: en el MVP no hay límites de hora, así que la franja son las 24 h (de 00:00 a 23:59) y la interfaz nunca avisa de «fuera de franja». Se puede estrechar con las variables opcionales `FRANJA_HORA_INICIO` y `FRANJA_HORA_FIN` (`HH:MM`, de 00:00 a 23:59, con el inicio menor que el fin; si no valen, 00:00 y 23:59) en `.env.local`; deben coincidir con los parámetros `FranjaHoraInicio` y `FranjaHoraFin` del despliegue. Con los valores de producción (`FRANJA_HORA_INICIO=09:00` y `FRANJA_HORA_FIN=20:45`), fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra; una llamada sin cerrar desde hace más de 10 minutos (el flujo de Connect falló antes de llegar a la Lambda) sale como «Sin resultado registrado» y no bloquea.
 
@@ -47,7 +47,7 @@ Los comandos son de PowerShell, desde `vita-aws-code-callbot/demo/` salvo los de
 
 1. **Entorno.** Copia `.env.example` a `.env.local` y rellénalo. `CALLBOT_API_URL` es la URL base del stage (la salida `AvisosUrl` sin el `/avisos` final, por ejemplo `https://xxxx.execute-api.eu-west-1.amazonaws.com/v1`). `AWS_REGION=eu-west-1`, `AWS_PROFILE=vita-dev-callbot`, `LANZADOR_FUNCION=vita-dev-callbot-lanzar-checkin`. Si falta alguna variable, la pantalla lo dice al arrancar. `.env.local` está ignorado por git.
 2. **Migración previa y código desplegado.** Hace falta la `0014_alerta_detalle.sql` (columna `callbot_open_alert.detail`) aplicada y el código de `develop` desplegado: el bloque E (frase por tipo de alerta) ya está integrado en `develop` (merge `085c3f7` en código y `849603c` en infra).
-3. **Datos.** Copia `datos-demo.sql` a `datos-demo.local.sql` (también ignorado por git) y, con «Reemplazar todo» en el editor, sustituye `<MOVIL_FRANCISCO>`, `<MOVIL_TOMAS>` y `<MOVIL_JAIME>` por los móviles (formato `+34...`). Comprueba que no quedan huecos con `--dry-run` y cárgalo. Desde `vita-aws-infra-callbot/`, en una línea (como en `DESPLIEGUE.md`):
+3. **Datos.** Copia `datos-demo.sql` a `datos-demo.local.sql` (también ignorado por git) y, con «Reemplazar todo» en el editor, sustituye `<MOVIL_FRANCISCO>`, `<MOVIL_TOMAS>`, `<MOVIL_JAIME>` y `<MOVIL_GABRIELA>` por los móviles (formato `+34...`). Comprueba que no quedan huecos con `--dry-run` y cárgalo. Desde `vita-aws-infra-callbot/`, en una línea (como en `DESPLIEGUE.md`):
 
    ```powershell
    ..\vita-aws-code-callbot\.venv\Scripts\python.exe scripts\aplicar_sql.py --resource-arn <ARN_CLUSTER> --secret-arn <ARN_SECRETO> --database <BASE> --fichero ..\vita-aws-code-callbot\demo\datos-demo.local.sql --profile vita-dev-callbot --region eu-west-1
@@ -55,7 +55,21 @@ Los comandos son de PowerShell, desde `vita-aws-code-callbot/demo/` salvo los de
 
    Es reaplicable (`ON CONFLICT DO NOTHING`), pero si cambias un móvil después de cargarlo no se actualiza: borra antes esas filas.
 
-> **Antes de probar:** los 3 móviles tienen que estar en `ListaBlanca` del despliegue y sus dueños (Tomás y Jaime) tienen que haber dado el OK a recibir llamadas. Sin lista blanca el lanzador no llama (la pantalla lo avisa) y el aviso se descarta.
+### Corrección 1.1.0 (Gabriela y móvil de Antonio)
+
+Para una base que ya tiene la demo cargada, `correccion-gabriela-1-1-0.sql` la pone al día sin borrar nada: corrige el móvil del perfil de Antonio (tenía el de Fran), añade a Dolores (persona 14, de usted) con el móvil de Gabriela, y deja a Gabriela como contacto de aviso de prioridad 1 de las cuatro personas (Fran, Tomás y Jaime pasan a prioridad 2). Es reaplicable. Para cargarla:
+
+1. Copia `correccion-gabriela-1-1-0.sql` a `correccion-gabriela-1-1-0.local.sql` (ignorada por git; no la subas) y sustituye con «Reemplazar todo» `<MOVIL_TOMAS>` y `<MOVIL_GABRIELA>` por los móviles (formato `+34...`).
+2. Comprueba con `--dry-run` que no quedan huecos y cárgala con el mismo comando de `aplicar_sql.py` de arriba, cambiando el fichero.
+3. Añade el móvil de Gabriela a `ListaBlanca` (pasa a haber 4 móviles) y asegúrate de que ha dado el OK a recibir llamadas.
+
+**No recargues `datos-demo.sql` sobre la base actual: usa la corrección.** Los `ON CONFLICT DO NOTHING` taparían los cambios y Gabriela no entraría en prioridad 1.
+
+Qué significa cada cosa en la demo: la etiqueta del desplegable (Fran, Tomás, Jaime o Gabriela) es quien **recibe la llamada de compañía** (su persona mayor), y Gabriela **recibe el aviso urgente de todas** las personas (prioridad 1). Reaplicar la corrección vuelve a fijar esos valores: Gabriela en prioridad 1 y Fran, Tomás y Jaime en 2, y el móvil de Antonio en el de Tomás.
+
+Las bases nuevas no la necesitan: `datos-demo.sql` ya incluye todo esto (con el hueco extra `<MOVIL_GABRIELA>`).
+
+> **Antes de probar:** los 4 móviles tienen que estar en `ListaBlanca` del despliegue y sus dueños (Tomás, Jaime y Gabriela) tienen que haber dado el OK a recibir llamadas. Sin lista blanca el lanzador no llama (la pantalla lo avisa) y el aviso se descarta.
 
 ## Cada vez que se usa
 
