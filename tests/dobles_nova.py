@@ -31,12 +31,6 @@ class RepositorioNovaFalso:
         self._paso("llamada_en_curso")
         return self.llamada if contacto_id == self.contacto else None
 
-    def call_id_en_curso(self, contacto_id: str) -> str | None:
-        self._paso("call_id_en_curso")
-        if self.llamada is None or contacto_id != self.contacto:
-            return None
-        return self.llamada.call_id
-
     def marcar_contestada(self, call_id: str, contacto_id: str) -> None:
         self._paso("marcar_contestada")
         self.marcadas.append((call_id, contacto_id))
@@ -56,15 +50,60 @@ class SesionFalsa:
 
 
 @dataclass
+class ColaFalsa:
+    """Registra lo que se encolaría y los despertares."""
+
+    error_encolar: Exception | None = None
+    error_despertar: Exception | None = None
+    encoladas: list[tuple[str, str, str | None, str]] = field(default_factory=list)
+    despertadas: list[str] = field(default_factory=list)
+
+    def encolar(
+        self, contacto_id: str, motivo: str, call_id: str | None, origen: str
+    ) -> None:
+        if self.error_encolar:
+            raise self.error_encolar
+        self.encoladas.append((contacto_id, motivo, call_id, origen))
+
+    def despertar(self, contacto_id: str) -> None:
+        self.despertadas.append(contacto_id)
+        if self.error_despertar:
+            raise self.error_despertar
+
+
+@dataclass
 class AvisadorFalso:
-    """Registra las peticiones de escalado."""
+    """Registra las peticiones de escalado (acepta una lista de resultados)."""
 
-    resultado: ResultadoEscalado = ResultadoEscalado.LLAMADA
+    resultados: list[ResultadoEscalado] = field(
+        default_factory=lambda: [ResultadoEscalado.LLAMADA]
+    )
     error: Exception | None = None
-    peticiones: list[tuple[str, object]] = field(default_factory=list)
+    peticiones: list[tuple[str, object, bool]] = field(default_factory=list)
 
-    def escalar_checkin(self, call_id: str, motivo: object) -> ResultadoEscalado:
-        self.peticiones.append((call_id, motivo))
+    def escalar_checkin(
+        self, call_id: str, motivo: object, *, desde_fin_llamada: bool = False
+    ) -> ResultadoEscalado:
+        self.peticiones.append((call_id, motivo, desde_fin_llamada))
         if self.error:
             raise self.error
-        return self.resultado
+        indice = min(len(self.peticiones), len(self.resultados)) - 1
+        return self.resultados[indice]
+
+
+@dataclass
+class LlamadasRecientesFalsas:
+    """Devuelve, en orden, lo que `llamada_reciente` iría leyendo."""
+
+    lecturas: list[tuple[str, bool] | None] = field(
+        default_factory=lambda: [(CALL_ID, False)]
+    )
+    error: Exception | None = None
+    consultas: list[str] = field(default_factory=list)
+
+    def llamada_reciente(self, contacto_id: str) -> tuple[str, bool] | None:
+        self.consultas.append(contacto_id)
+        if self.error:
+            raise self.error
+        indice = min(len(self.consultas), len(self.lecturas)) - 1
+        return self.lecturas[indice]

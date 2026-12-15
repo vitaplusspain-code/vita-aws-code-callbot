@@ -14,13 +14,14 @@ from typing import Protocol
 
 from core.checkin_guion import Trato
 from core.datos_sesion import datos_de_sesion
-from core.escalar import ResultadoEscalado
+from core.escalar import MotivoCheckin
 from core.tipos import es_uuid
 
 __all__ = [
     "MOTIVO_EMERGENCIA",
-    "AvisadorCheckin",
+    "ColaEscalado",
     "LlamadaNova",
+    "OrigenEscalado",
     "RepositorioNova",
     "ResultadoHerramienta",
     "ResultadoSesion",
@@ -48,9 +49,18 @@ class ResultadoSesion(StrEnum):
 class ResultadoHerramienta(StrEnum):
     """Lo que las herramientas devuelven al flujo o al modelo."""
 
+    EN_CURSO = "en_curso"
+    # Ya no se devuelve (el aviso es asíncrono); el flujo lo sigue aceptando.
     AVISADO = "avisado"
     NO_APLICA = "no_aplica"
     ERROR = "error"
+
+
+class OrigenEscalado(StrEnum):
+    """Por dónde llegó la petición de escalar: flujo de Connect o MCP."""
+
+    FLUJO = "flujo"
+    MCP = "mcp"
 
 
 @dataclass(frozen=True)
@@ -77,9 +87,6 @@ class RepositorioNova(Protocol):
     def marcar_contestada(self, call_id: str, contacto_id: str) -> None:
         """Rellena `answered_at` si estaba vacío."""
 
-    def call_id_en_curso(self, contacto_id: str) -> str | None:
-        """`call_id` del check-in sin terminar de ese contacto."""
-
 
 class SesionAsistente(Protocol):
     """Sesión del asistente de Connect (`DescribeContact` + `UpdateSessionData`)."""
@@ -88,20 +95,31 @@ class SesionAsistente(Protocol):
         """Escribe los datos en la sesión del contacto; lanza si no puede."""
 
 
-class AvisadorCheckin(Protocol):
-    """Parte de `ServicioEscalado` que usan las herramientas."""
+class ColaEscalado(Protocol):
+    """Cola hacia la Lambda asíncrona de escalado (`InvocationType=Event`)."""
 
-    def escalar_checkin(self, call_id: str, motivo: object) -> ResultadoEscalado:
-        """Escala el check-in al familiar (E1)."""
+    def encolar(
+        self, contacto_id: str, motivo: str, call_id: str | None, origen: str
+    ) -> None:
+        """Encola el escalado; lanza si no se pudo encolar."""
+
+    def despertar(self, contacto_id: str) -> None:
+        """Pide despertar Aurora y reescribir la sesión; no debe lanzar."""
 
 
 class ServicioDatosSesion:
     """Prepara la sesión del asistente con los datos de la persona."""
 
-    def __init__(self, repositorio: RepositorioNova, sesion: SesionAsistente) -> None:
-        """Recibe los puertos."""
+    def __init__(
+        self,
+        repositorio: RepositorioNova,
+        sesion: SesionAsistente,
+        cola: ColaEscalado | None = None,
+    ) -> None:
+        """Recibe los puertos; sin `cola` no se despierta a nadie."""
         self._repositorio = repositorio
         self._sesion = sesion
+        self._cola = cola
 
     def preparar(
         self,
@@ -119,6 +137,7 @@ class ServicioDatosSesion:
         contacto = str(contacto_id).lower()
         try:
             self._hay_tiempo(restante_ms)
+            self._despertar(contacto)
             llamada = self._repositorio.llamada_en_curso(contacto)
             if llamada is None:
                 logger.warning("nova_sesion_sin_llamada")
@@ -139,6 +158,17 @@ class ServicioDatosSesion:
             return ResultadoSesion.ERROR
         return ResultadoSesion.OK
 
+    def _despertar(self, contacto: str) -> None:
+        """Despierta Aurora en segundo plano; un fallo solo se registra."""
+        if self._cola is None:
+            return
+        try:
+            self._cola.despertar(contacto)
+        except Exception as error:  # el despertar nunca cambia el resultado
+            logger.warning(
+                "nova_sesion_despertar_fallido", extra={"tipo": type(error).__name__}
+            )
+
     @staticmethod
     def _hay_tiempo(restante_ms: Callable[[], int] | None) -> None:
         """Lanza `TimeoutError` si no queda margen para otra llamada."""
@@ -146,46 +176,42 @@ class ServicioDatosSesion:
             raise TimeoutError("Sin tiempo para otra llamada.")
 
 
-# Resultados en los que el familiar ya ha sido avisado (ahora o antes).
-_AVISADO = frozenset(
-    {
-        ResultadoEscalado.LLAMADA,
-        ResultadoEscalado.LLAMADA_SIN_REGISTRO,
-        ResultadoEscalado.YA_ESCALADA,
-        ResultadoEscalado.YA_AVISADA,
-    }
-)
+_MOTIVOS = frozenset(motivo.value for motivo in MotivoCheckin)
 
 
 class ServicioHerramientas:
-    """Escala un check-in en curso a petición del flujo o del modelo."""
+    """Encola el escalado de un check-in en curso y contesta sin esperar."""
 
-    def __init__(self, repositorio: RepositorioNova, avisador: AvisadorCheckin) -> None:
-        """Recibe los puertos."""
-        self._repositorio = repositorio
-        self._avisador = avisador
+    def __init__(self, cola: ColaEscalado) -> None:
+        """Recibe la cola; no toca la base (la Lambda asíncrona sí)."""
+        self._cola = cola
 
-    def escalar(self, contacto_id: object, motivo: object) -> ResultadoHerramienta:
-        """Resuelve el `call_id` del contacto y escala con ese motivo.
+    def escalar(
+        self,
+        contacto_id: object,
+        motivo: object,
+        origen: OrigenEscalado = OrigenEscalado.FLUJO,
+        call_id: object = None,
+    ) -> ResultadoHerramienta:
+        """Valida el contacto y el motivo y encola el escalado.
 
-        Solo `avisado` si de verdad hay aviso; cualquier otra cosa que no sea un
-        fallo (sin llamada, motivo inválido, sin contacto...) es `no_aplica`.
+        `en_curso` si se encoló; `no_aplica` si el contacto o el motivo no son
+        válidos; `error` si falla el encolado. `call_id` es solo una pista: la
+        Lambda asíncrona decide con lo que dice la base.
         """
         if not es_uuid(contacto_id):
             logger.warning("nova_herramienta_contacto_invalido")
             return ResultadoHerramienta.NO_APLICA
+        if not isinstance(motivo, str) or motivo not in _MOTIVOS:
+            logger.warning("nova_herramienta_motivo_invalido")
+            return ResultadoHerramienta.NO_APLICA
+        pista = str(call_id).lower() if es_uuid(call_id) else None
         try:
-            call_id = self._repositorio.call_id_en_curso(str(contacto_id).lower())
-            if call_id is None:
-                logger.warning("nova_herramienta_sin_llamada")
-                return ResultadoHerramienta.NO_APLICA
-            resultado = self._avisador.escalar_checkin(call_id, motivo)
+            self._cola.encolar(str(contacto_id).lower(), motivo, pista, origen.value)
         except Exception as error:  # nunca lanza hacia el flujo ni el modelo
             logger.error(
                 "nova_herramienta_fallida", extra={"tipo": type(error).__name__}
             )
             return ResultadoHerramienta.ERROR
-        logger.info("nova_herramienta_resultado", extra={"resultado": resultado.value})
-        if resultado in _AVISADO:
-            return ResultadoHerramienta.AVISADO
-        return ResultadoHerramienta.NO_APLICA
+        logger.info("nova_herramienta_encolada", extra={"origen": origen.value})
+        return ResultadoHerramienta.EN_CURSO
