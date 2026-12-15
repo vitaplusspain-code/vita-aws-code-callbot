@@ -15,8 +15,8 @@ Flujo `vita-dev-callbot-flujo-checkin-nova` (tipo *Inbound flow*, aunque la llam
 | 4 | **Invoke AWS Lambda** `vita-dev-callbot-nova-datos-sesion` | Pasa los datos del mayor al agente (sin parámetros: los handlers no leen `call_id`). Devuelve `ok`, `sin_llamada` o `error`; el flujo sigue con cualquiera. Connect la espera **3 s como mucho**: si Aurora tarda (dormida), Nova saluda sin el nombre antes que dejar silencio al descolgar. | Sigue a Lex |
 | 5 | **Get customer input** (`ConnectParticipantWithLexBot`) | Bot de Lex con Nova Sonic e intent `AMAZON.QinConnectIntent`. Su Text es la única locución de Polly antes de Nova: «Hola, soy VITA, la asistente de inteligencia artificial de VitaPlus. ¿Qué tal se encuentra hoy?» (decisión 9). Connect exige Text en este bloque. | Cierre de error |
 | 6 | **Check contact attributes** (`Compare`) | Lex, *Session attributes*, clave `Tool`. `emergencia` va al 7; solo `Complete` va a la despedida (9). Cualquier otro valor, sin coincidencia o error: cierre de error (10), que dice el 112 y el 024 (falla cerrado). | Cierre de error |
-| 7 | **Invoke AWS Lambda** `vita-dev-callbot-nova-herramientas` | `accion=emergencia`. Después, un **Check contact attributes** sobre `$.External.resultado`: solo si es `avisado` se va al 8; en otro caso o si la Lambda falla, a un Play prompt con solo el 112 y el 024. | Mensaje sin familia |
-| 8 | **Play prompt** (emergencia, solo si `avisado`) | Texto fijo, de usted: cuelgue y llame ahora al 112; si piensa en hacerse daño, al 024; «Avisamos a su familia». | Cuelga |
+| 7 | **Invoke AWS Lambda** `vita-dev-callbot-nova-herramientas` | `accion=emergencia`. La Lambda ya no toca Aurora: valida, encola el escalado en `vita-dev-callbot-nova-escalado` (asíncrona) y contesta `en_curso` en unos 100 ms. Después, un **Check contact attributes** sobre `$.External.resultado`: `en_curso` (o `avisado`, que ya no se devuelve pero se acepta por compatibilidad) va al 8; en otro caso (`no_aplica`, `error`) o si la Lambda falla, a un Play prompt con solo el 112 y el 024. | Mensaje sin familia |
+| 8 | **Play prompt** (emergencia, solo si `en_curso`) | Texto fijo, de usted: «Estamos avisando a su familia. Si es grave, llame ahora al 112. Si piensa en hacerse daño, llame al 024. Hasta luego.» No promete que la familia ya haya sido avisada: el aviso sigue en segundo plano. | Cuelga |
 | 9 | **Play prompt** (despedida) | «Gracias por hablar conmigo. Si necesita ayuda urgente, llame al 112. Hasta luego.» | Cuelga |
 | 10 | **Play prompt** (cierre de error) | El mismo texto de error de `flujo-checkin.json`. | Cuelga |
 | 11 | **Disconnect** | Cuelga. | |
@@ -48,5 +48,5 @@ Sustituye en una **copia local** (`connect/nova/flujo-checkin-nova.local.json`, 
 - **Idioma es-ES** con Nova Sonic: Lupe es es-US y no hay voz es-ES.
 - **Atributo `Tool`** (`$.Lex.SessionAttributes.Tool`): comprueba que llega al flujo.
 - **Lambda de datos en llamada saliente:** no consta que `UpdateSessionData` funcione en un contacto saliente.
-- **Parámetros de las Lambdas** (`accion`) y valor `avisado` de `resultado` en `$.External`: deben coincidir con lo que devuelven los handlers.
+- **Parámetros de las Lambdas** (`accion`) y valor `en_curso` de `resultado` en `$.External`: deben coincidir con lo que devuelven los handlers.
 - El guardarraíl de Bedrock puede no aplicarse al texto hablado: los guardarraíles van también en el prompt y en este flujo.
