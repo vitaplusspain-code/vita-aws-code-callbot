@@ -30,6 +30,7 @@ __all__ = [
     "VAR_LLAMADAS_ACTIVAS",
     "VAR_NOCHE_P3_ACTIVA",
     "VAR_PROTOCOLOS_ACTIVOS",
+    "VAR_PRUEBAS_ACTIVAS",
     "VAR_REGLAS_SIEMPRE",
     "aurora_configurada",
     "demo_activa",
@@ -45,6 +46,7 @@ __all__ = [
     "modo_checkin",
     "noche_p3_activa",
     "protocolos_activos",
+    "pruebas_activas",
     "reglas_desde_entorno",
 ]
 
@@ -63,6 +65,7 @@ _PATRON_PROTOCOLOS = re.compile(r"(|P[2-4](,P[2-4])*)")
 _PATRON_FLUJO = re.compile(r"[A-Za-z0-9-]{1,64}")
 VAR_LISTA_BLANCA = "LISTA_BLANCA"
 VAR_DEMO_ACTIVA = "DEMO_ACTIVA"
+VAR_PRUEBAS_ACTIVAS = "PRUEBAS_ACTIVAS"
 VAR_CONNECT_INSTANCE_ARN = "CONNECT_INSTANCE_ARN"
 VAR_FIN_LLAMADA_ACTIVA = "FIN_LLAMADA_ACTIVA"
 VAR_ANTIGUEDAD_MAXIMA = "ANTIGUEDAD_MAXIMA_SEGUNDOS"
@@ -106,6 +109,14 @@ def demo_activa(entorno: Mapping[str, str]) -> bool:
     Falla cerrado: cualquier otro valor, o la ausencia, es apagada.
     """
     return entorno.get(VAR_DEMO_ACTIVA, "").strip().lower() == "true"
+
+
+def pruebas_activas(entorno: Mapping[str, str]) -> bool:
+    """Indica si `POST /pruebas` está encendido: solo `true` exacto.
+
+    Falla cerrado: cualquier otro valor, o la ausencia, es apagado.
+    """
+    return entorno.get(VAR_PRUEBAS_ACTIVAS, "").strip().lower() == "true"
 
 
 def lista_blanca_desde_entorno(entorno: Mapping[str, str]) -> ListaBlanca:

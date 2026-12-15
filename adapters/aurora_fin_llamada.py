@@ -34,6 +34,7 @@ from core.fin_llamada import (
     CierreLlamada,
     Resultado,
 )
+from core.lanzador import VERSION_NOVA_PRUEBA
 from core.tipos import PATRON_UUID, Uuid
 
 __all__ = ["AuroraFinLlamada"]
@@ -57,13 +58,15 @@ SQL_BUSCAR = f"{_COLUMNAS}WHERE {_ABIERTA}"
 # Llamadas ya cerradas con el escalado pendiente: sin reclamar o, en protocolos,
 # reclamadas pero sin aviso salido (E1 falló, murió o sigue en marcha). El check-in
 # nunca se reclama. Los propósitos son constantes, no datos.
+_NO_ES_PRUEBA = f"script_version IS DISTINCT FROM '{VERSION_NOVA_PRUEBA}'"
 _PROTOCOLOS_SQL = ", ".join(f"'{p}'" for p in sorted(PROPOSITOS_PROTOCOLO))
 SQL_PENDIENTE = (
     f"{_COLUMNAS}WHERE connect_contact_id = :contacto_id "
     "AND ended_at IS NOT NULL "
     # Fila de solo registro (inactividad de noche): nunca se escala.
     "AND error_code IS DISTINCT FROM 'inactividad_nocturna' "
-    "AND ((purpose = 'checkin' AND escalated_at IS NULL) "
+    # La compañía de prueba (`/pruebas`) no escala a la familia si no contesta.
+    f"AND ((purpose = 'checkin' AND {_NO_ES_PRUEBA} AND escalated_at IS NULL) "
     f"OR (purpose IN ({_PROTOCOLOS_SQL}) AND (escalated_at IS NULL "
     f"OR NOT EXISTS ({condicion_aviso_salido('callbot_call.id')}))))"
 )

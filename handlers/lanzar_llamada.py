@@ -1,11 +1,7 @@
 """Lambda de `POST /avisos`: valida el aviso y pide la llamada a Connect."""
 
-import base64
-import binascii
 import functools
-import json
 import os
-import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -14,12 +10,7 @@ from aws_lambda_powertools import Logger
 
 from adapters.connect import ConnectAdapter
 from adapters.persona_en_memoria import PersonaEnMemoria
-from core.aviso import (
-    TAMANO_MAXIMO_CUERPO,
-    Aviso,
-    AvisoAlerta,
-    parsear_cuerpo_json,
-)
+from core.aviso import Aviso, AvisoAlerta, parsear_cuerpo_json
 from core.errores import (
     AvisoInvalido,
     ErrorBaseDatos,
@@ -38,6 +29,7 @@ from handlers.config import (
     lista_blanca_desde_entorno,
     llamadas_activas,
 )
+from handlers.http import extraer_cuerpo, origen_del_error, respuesta_json
 from handlers.servicio_aviso import avisar_alerta
 from handlers.servicio_aviso import limpiar_cache as limpiar_cache_servicio
 
@@ -46,10 +38,6 @@ __all__ = ["handler", "limpiar_cache"]
 logger = Logger(service="callbot")
 
 CODIGO_INTERNO = "error_interno"
-# Un cuerpo en base64 de más de esta longitud decodifica a más de
-# TAMANO_MAXIMO_CUERPO bytes: no se decodifica, lo rechaza el parser tal cual.
-_MAXIMO_BASE64 = (TAMANO_MAXIMO_CUERPO // 3 + 1) * 4
-
 # código -> (estado HTTP, texto fijo). Nunca se devuelve `str(e)`.
 _RESPUESTAS_ERROR: Mapping[str, tuple[int, str]] = {
     LlamadasDesactivadas.codigo: (503, "El servicio de llamadas no está activo."),
@@ -89,46 +77,17 @@ def limpiar_cache() -> None:
     limpiar_cache_servicio()
 
 
-def _respuesta(estado: int, datos: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "statusCode": estado,
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(datos),
-    }
-
-
 def _respuesta_error(codigo: str) -> dict[str, Any]:
     """Respuesta de error con el texto fijo del código (ya normalizado)."""
     estado, mensaje = _RESPUESTAS_ERROR[codigo]
-    return _respuesta(estado, {"error": {"codigo": codigo, "mensaje": mensaje}})
-
-
-def _cuerpo(evento: object) -> str | bytes | None:
-    """Extrae el cuerpo; decodifica base64 si el evento lo indica.
-
-    Con `isBase64Encoded` se decodifica de forma estricta; si no es base64
-    válido se rechaza con `AvisoInvalido`. Un cuerpo demasiado largo no se
-    decodifica: pasa tal cual y el parser lo rechaza por tamaño.
-    """
-    if not isinstance(evento, Mapping):
-        return None
-    cuerpo = evento.get("body")
-    if evento.get("isBase64Encoded") is not True or not isinstance(cuerpo, str):
-        return cuerpo
-    if len(cuerpo) > _MAXIMO_BASE64:
-        return cuerpo
-    try:
-        return base64.b64decode(cuerpo, validate=True)
-    except (binascii.Error, ValueError):
-        problema = "El aviso no es válido: el cuerpo no es base64."
-    raise AvisoInvalido(problema)
+    return respuesta_json(estado, {"error": {"codigo": codigo, "mensaje": mensaje}})
 
 
 def _lanzar(evento: object) -> dict[str, Any]:
     """Flujo principal; las excepciones las traduce `handler`."""
     if not llamadas_activas(os.environ):
         raise LlamadasDesactivadas("Llamadas desactivadas por configuración.")
-    aviso = parsear_cuerpo_json(_cuerpo(evento))
+    aviso = parsear_cuerpo_json(extraer_cuerpo(evento))
     if isinstance(aviso, AvisoAlerta):
         return _avisar_alerta(aviso)
     if not demo_activa(os.environ):
@@ -139,7 +98,7 @@ def _lanzar(evento: object) -> dict[str, Any]:
 def _avisar_alerta(aviso: AvisoAlerta) -> dict[str, Any]:
     """Ruta de VitaPlus: misma respuesta sea cual sea el desenlace."""
     avisar_alerta(aviso.alert_id)
-    return _respuesta(202, {"estado": "recibido"})
+    return respuesta_json(202, {"estado": "recibido"})
 
 
 def _lanzar_demo(aviso: Aviso) -> dict[str, Any]:
@@ -157,15 +116,7 @@ def _lanzar_demo(aviso: Aviso) -> dict[str, Any]:
         "llamada_iniciada",
         extra={"telefono": enmascarar_telefono(telefono), "contact_id": contact_id},
     )
-    return _respuesta(200, {"contact_id": contact_id})
-
-
-def _origen(error: BaseException) -> str:
-    """Fichero:línea donde se lanzó la excepción (sin ruta ni mensaje)."""
-    marcos = traceback.extract_tb(error.__traceback__)
-    if not marcos:
-        return "desconocido"
-    return f"{os.path.basename(marcos[-1].filename)}:{marcos[-1].lineno}"
+    return respuesta_json(200, {"contact_id": contact_id})
 
 
 def _registrar_rechazo(error: ErrorCallbot, codigo: str, estado: int) -> None:
@@ -196,7 +147,7 @@ def handler(event: object, context: object) -> dict[str, Any]:
             extra={
                 "codigo": codigo,
                 "tipo": type(error).__name__,
-                "origen": _origen(error),
+                "origen": origen_del_error(error),
             },
         )
     return _respuesta_error(codigo)

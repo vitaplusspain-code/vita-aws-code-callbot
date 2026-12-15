@@ -2,14 +2,18 @@ import pytest
 
 from core.errores import (
     AvisoInvalido,
+    CarrilNoDisponible,
+    CompaniaYaHechaHoy,
     DatosInvalidos,
     ErrorBaseDatos,
     ErrorCallbot,
     ErrorCanal,
     ErrorConfiguracion,
     ErrorConnect,
+    LlamadaEnCurso,
     LlamadasDesactivadas,
     PersonaNoEncontrada,
+    PruebasDesactivadas,
     TelefonoNoPermitido,
     TratoInvalido,
 )
@@ -28,6 +32,10 @@ from core.errores import (
         (ErrorConfiguracion, "error_configuracion"),
         (LlamadasDesactivadas, "llamadas_desactivadas"),
         (TratoInvalido, "trato_invalido"),
+        (CarrilNoDisponible, "carril_no_disponible"),
+        (LlamadaEnCurso, "llamada_en_curso"),
+        (CompaniaYaHechaHoy, "compania_ya_hecha_hoy"),
+        (PruebasDesactivadas, "pruebas_desactivadas"),
     ],
 )
 def test_cada_error_tiene_su_codigo_y_hereda_de_la_base(

@@ -27,6 +27,7 @@ from core.lanzador import (
     HORA_MINIMA_LLAMADA,
     PERMISO_LLAMADAS,
     TOPE_DIARIO_CHECKIN,
+    VERSION_NOVA_PRUEBA,
     ZONA_HORARIA,
     Candidato,
     ReservaCheckin,
@@ -62,11 +63,14 @@ _CONSENTIMIENTO_VIGENTE = (
     f"WHERE k.person_id = cp.person_id AND k.scope = '{PERMISO_LLAMADAS}' "
     "ORDER BY k.recorded_at DESC, k.granted ASC LIMIT 1) IS TRUE"
 )
+# La compañía de prueba (`/pruebas`, 0017) no cuenta como check-in real.
+_NO_ES_PRUEBA = f"script_version IS DISTINCT FROM '{VERSION_NOVA_PRUEBA}'"
 # Ya hay un check-in hoy (en cualquier estado: en curso, hecho o fallido).
 _SIN_CHECKIN_HOY = (
     "NOT EXISTS (SELECT 1 "
     f"FROM {ESQUEMA_CALLBOT}.callbot_call c "
     "WHERE c.person_id = cp.person_id AND c.purpose = 'checkin' "
+    f"AND c.{_NO_ES_PRUEBA} "
     f"AND CAST(c.requested_at AT TIME ZONE '{ZONA_HORARIA}' AS date) = "
     f"CAST(now() AT TIME ZONE '{ZONA_HORARIA}' AS date))"
 )
@@ -90,6 +94,7 @@ SQL_BAJO_TOPE = (
     "((SELECT count(*) "
     f"FROM {ESQUEMA_CALLBOT}.callbot_call t "
     "WHERE t.purpose = 'checkin' "
+    f"AND t.{_NO_ES_PRUEBA} "
     f"AND CAST(t.requested_at AT TIME ZONE '{ZONA_HORARIA}' AS date) = "
     f"CAST(now() AT TIME ZONE '{ZONA_HORARIA}' AS date)) < {TOPE_DIARIO_CHECKIN})"
 )
