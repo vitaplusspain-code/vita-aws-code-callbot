@@ -1,6 +1,6 @@
 """Prompt de orquestación de la conversación libre (Nova Sonic): carga y datos.
 
-El prompt vive en `connect/nova/prompt-conversacion-v1.yaml` y es estático: se
+El prompt vive en `connect/nova/prompt-conversacion-v2.yaml` y es estático: se
 sube una vez a Connect. Los datos de la persona llegan por sesión
 (`UpdateSessionData`) y se construyen con `datos_de_sesion`. Nada de AWS.
 
@@ -26,13 +26,13 @@ __all__ = [
     "variables_documentadas",
 ]
 
-VERSION_PROMPT_CONVERSACION = "conversacion-v1"
+VERSION_PROMPT_CONVERSACION = "conversacion-v2"
 
 RUTA_PROMPT = (
     Path(__file__).resolve().parent.parent
     / "connect"
     / "nova"
-    / "prompt-conversacion-v1.yaml"
+    / "prompt-conversacion-v2.yaml"
 )
 
 PREFILL_RESPUESTA = "<message>"
