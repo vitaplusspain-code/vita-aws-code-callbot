@@ -134,3 +134,27 @@ class ErrorAlmacenamiento(ErrorCallbot):
     """Fallo al leer un objeto del almacenamiento (lo lanza el adaptador)."""
 
     codigo = "error_almacenamiento"
+
+
+class CarrilNoDisponible(ErrorCallbot):
+    """El carril pedido no se puede probar ahora con esa persona o configuración."""
+
+    codigo = "carril_no_disponible"
+
+
+class LlamadaEnCurso(ErrorCallbot):
+    """La persona ya tiene una llamada abierta: no se lanza otra encima."""
+
+    codigo = "llamada_en_curso"
+
+
+class CompaniaYaHechaHoy(ErrorCallbot):
+    """Ya hay una llamada de compañía hoy con esa persona (índice del día)."""
+
+    codigo = "compania_ya_hecha_hoy"
+
+
+class PruebasDesactivadas(ErrorCallbot):
+    """El interruptor de `POST /pruebas` está apagado."""
+
+    codigo = "pruebas_desactivadas"
