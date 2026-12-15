@@ -86,8 +86,14 @@ class RepositorioAvisos(Protocol):
 class CanalAviso(Protocol):
     """Canal que hace llegar el aviso al familiar (hoy, Amazon Connect)."""
 
-    def iniciar_llamada(self, destino: str, mensaje: MensajeAviso) -> str:
-        """Inicia la llamada y devuelve su identificador; lanza `ErrorCanal`."""
+    def iniciar_llamada(
+        self, destino: str, mensaje: MensajeAviso, token: str | None = None
+    ) -> str:
+        """Inicia la llamada y devuelve su identificador; lanza `ErrorCanal`.
+
+        Con `token` la petición es idempotente: repetirla con el mismo token no
+        crea otra llamada.
+        """
         ...
 
 

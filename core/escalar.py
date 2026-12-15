@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from core.destinatario import Destinatario
 from core.errores import (
@@ -179,13 +179,15 @@ class Reclamacion:
 class IntentosAviso:
     """Avisos ya reservados para una alerta y un contacto.
 
-    `total` son todos, `fallidos` los que acabaron `failed` y `ultimo` el
-    mayor número de intento (0 si no hay ninguno).
+    `total` son todos, `fallidos` los que acabaron `failed`, `ultimo` el
+    mayor número de intento (0 si no hay ninguno) y `con_contacto` los que
+    llegaron a tener un contacto de Connect.
     """
 
     total: int
     fallidos: int
     ultimo: int
+    con_contacto: int = 0
 
 
 @dataclass(frozen=True)
@@ -303,6 +305,21 @@ def _motivo(valor: object) -> MotivoCheckin | None:
         return None
 
 
+def _token_llamada(padre: str, contacto_id: str, generacion: int) -> str:
+    """`ClientToken` de la llamada: igual en un reintento de la misma emergencia.
+
+    Depende de la emergencia (alerta o llamada padre), del contacto y de cuántos
+    intentos anteriores llegaron a llamar de verdad (`generacion`), no del número
+    de intento. Tras un timeout el resultado es desconocido: la fila queda
+    fallida sin contacto, la generación no cambia y Connect no repite la llamada
+    si ya se había creado. Un intento anterior que sí llamó (y acabó sin éxito)
+    sube la generación, y la nueva llamada es legítima.
+    """
+    return str(
+        uuid5(NAMESPACE_URL, f"vitaplus-callbot:{padre}:{contacto_id}:{generacion}")
+    )
+
+
 def _uuid_nuevo() -> str:
     return str(uuid4())
 
@@ -326,6 +343,7 @@ class _Aviso:
 
     reserva: ReservaEscalado
     mensaje: MensajeAviso
+    token: str
 
 
 class EscaladorDesactivado:
@@ -520,6 +538,11 @@ class ServicioEscalado:
         if intento > INTENTOS_MAXIMOS:
             return ResultadoEscalado.INTENTOS_AGOTADOS
         mensaje = self._mensaje(escalada, persona, destinatario)
+        token = _token_llamada(
+            reclamacion.alert_id or escalada.call_id,
+            destinatario.contacto_id,
+            previos.con_contacto,
+        )
         reserva = ReservaEscalado(
             call_id=self.nuevo_id(),
             parent_call_id=escalada.call_id,
@@ -533,7 +556,7 @@ class ServicioEscalado:
         )
         if not self.repositorio.reservar_aviso(reserva):
             return ResultadoEscalado.YA_AVISADA
-        return _Aviso(reserva, mensaje)
+        return _Aviso(reserva, mensaje, token)
 
     @staticmethod
     def _mensaje(
@@ -559,7 +582,7 @@ class ServicioEscalado:
         reserva = aviso.reserva
         try:
             contact_id = self.canal.iniciar_llamada(
-                reserva.destinatario.telefono, aviso.mensaje
+                reserva.destinatario.telefono, aviso.mensaje, token=aviso.token
             )
         except Exception as error:
             codigo = error.codigo if isinstance(error, ErrorCanal) else None

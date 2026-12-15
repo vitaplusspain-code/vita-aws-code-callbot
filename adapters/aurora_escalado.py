@@ -112,7 +112,10 @@ SQL_INTENTOS_AVISO = (
     "OR (outcome IS NULL AND connect_contact_id IS NULL "
     "AND requested_at < now() - "
     "make_interval(secs => CAST(:caducidad AS double precision)))) AS fallidos, "
-    "COALESCE(max(attempt), 0) AS ultimo "
+    "COALESCE(max(attempt), 0) AS ultimo, "
+    # Los que llegaron a pedir la llamada a Connect (con contacto): fijan el
+    # `ClientToken`, que no cambia en un reintento tras un resultado desconocido.
+    "count(*) FILTER (WHERE connect_contact_id IS NOT NULL) AS con_contacto "
     f"FROM {ESQUEMA_CALLBOT}.callbot_call "
     "WHERE alert_id = :alert_id AND alert_contact_id = :contact_id "
     "AND purpose = 'alert_notice'"
@@ -178,7 +181,10 @@ SQL_INTENTOS_AVISO_CHECKIN = (
     "OR (outcome IS NULL AND connect_contact_id IS NULL "
     "AND requested_at < now() - "
     "make_interval(secs => CAST(:caducidad AS double precision)))) AS fallidos, "
-    "COALESCE(max(attempt), 0) AS ultimo "
+    "COALESCE(max(attempt), 0) AS ultimo, "
+    # Los que llegaron a pedir la llamada a Connect (con contacto): fijan el
+    # `ClientToken`, que no cambia en un reintento tras un resultado desconocido.
+    "count(*) FILTER (WHERE connect_contact_id IS NOT NULL) AS con_contacto "
     f"FROM {ESQUEMA_CALLBOT}.callbot_call "
     "WHERE parent_call_id = :parent_call_id AND alert_contact_id = :contact_id "
     "AND purpose = 'alert_notice' AND alert_id IS NULL"
@@ -241,6 +247,7 @@ class _FilaIntentos(BaseModel):
     total: _Contador
     fallidos: _Contador
     ultimo: _Contador
+    con_contacto: _Contador = 0
 
     @model_validator(mode="after")
     def _coherente(self) -> "_FilaIntentos":
@@ -363,7 +370,9 @@ class AuroraEscalado(AuroraAdapter):
         if fila is None:
             raise DatosInvalidos(_MENSAJE_RESPUESTA)
         datos = validar(_FilaIntentos, fila)
-        return IntentosAviso(datos.total, datos.fallidos, datos.ultimo)
+        return IntentosAviso(
+            datos.total, datos.fallidos, datos.ultimo, datos.con_contacto
+        )
 
     def intentos_aviso_checkin(
         self, parent_call_id: str, contacto_id: str
@@ -381,7 +390,9 @@ class AuroraEscalado(AuroraAdapter):
         if fila is None:
             raise DatosInvalidos(_MENSAJE_RESPUESTA)
         datos = validar(_FilaIntentos, fila)
-        return IntentosAviso(datos.total, datos.fallidos, datos.ultimo)
+        return IntentosAviso(
+            datos.total, datos.fallidos, datos.ultimo, datos.con_contacto
+        )
 
     def reservar_aviso(self, reserva: ReservaEscalado) -> bool:
         """Crea la fila del aviso; `False` si ese intento ya existía.

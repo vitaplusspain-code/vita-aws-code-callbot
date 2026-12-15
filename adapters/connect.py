@@ -145,8 +145,13 @@ class ConnectAdapter:
             lista_blanca,
         )
 
-    def iniciar_llamada(self, destino: str, mensaje: MensajeAviso) -> str:
+    def iniciar_llamada(
+        self, destino: str, mensaje: MensajeAviso, token: str | None = None
+    ) -> str:
         """Inicia la llamada y devuelve el `ContactId`.
+
+        Con `token` se manda como `ClientToken` (idempotencia: Connect no repite
+        la llamada si ya la creó con ese token en los últimos 7 días).
 
         El llamador DEBE aplicar `ListaBlanca` antes: el adaptador solo valida
         que `destino` sea E.164. Lanza `ErrorConnect` con un mensaje fijo (sin
@@ -158,7 +163,7 @@ class ConnectAdapter:
         if not _tamano_valido(mensaje):
             raise ErrorConnect("El mensaje está vacío o supera el límite de Connect.")
         atributos = {ATRIBUTO_SALUDO: mensaje.saludo, ATRIBUTO_DETALLE: mensaje.detalle}
-        return self._pedir_llamada(destino, atributos)
+        return self._pedir_llamada(destino, atributos, token)
 
     def iniciar_llamada_checkin(self, destino: str, call_id: str) -> str:
         """Inicia la llamada del check-in y devuelve el `ContactId`.
@@ -175,8 +180,11 @@ class ConnectAdapter:
             raise ErrorConnect("El identificador de llamada no es válido.")
         return self._pedir_llamada(destino, {ATRIBUTO_CALL_ID: call_id})
 
-    def _pedir_llamada(self, destino: str, atributos: dict[str, str]) -> str:
+    def _pedir_llamada(
+        self, destino: str, atributos: dict[str, str], token: str | None = None
+    ) -> str:
         """Llama a `StartOutboundVoiceContact`; traduce los fallos de AWS."""
+        extra = {} if token is None else {"ClientToken": token}
         try:
             respuesta = self._cliente.start_outbound_voice_contact(
                 DestinationPhoneNumber=destino,
@@ -184,6 +192,7 @@ class ConnectAdapter:
                 InstanceId=self._instance_id,
                 SourcePhoneNumber=self._numero_origen,
                 Attributes=atributos,
+                **extra,
             )
         except (ClientError, BotoCoreError) as error:
             motivo = _traducir(error)
