@@ -122,7 +122,8 @@ Todos los errores tienen un estado HTTP (un número) y, casi siempre, un `codigo
 | 429 | Sin `codigo` | Has agotado el cupo diario: 20 peticiones al día, compartidas con el resto de avisos | Espera al día siguiente o pide a Francisco que lo revise. |
 | 503 | `llamadas_desactivadas` | Las llamadas están apagadas a propósito | Avisa a Francisco: no es un fallo tuyo. |
 | 503 | `pruebas_desactivadas` | Las pruebas están apagadas a propósito | Avisa a Francisco: no es un fallo tuyo. |
-| 500 | `error_base_datos`, `error_connect`, `error_configuracion` o `error_interno` | Fallo del servicio | Avisa a Francisco. |
+| 500 | `error_base_datos` en la primera prueba del día o tras un rato sin usarlo | La base de datos de pruebas estaba dormida y no le ha dado tiempo a despertar | Espera 30 segundos y repite la misma prueba. Si vuelve a fallar, avisa a Francisco. |
+| 500 | `error_base_datos` (otra vez), `error_connect`, `error_configuracion` o `error_interno` | Fallo del servicio | Avisa a Francisco. |
 
 Si sale un estado HTTP 0, no hay conexión o la dirección está mal escrita: revisa la sección 2.
 
