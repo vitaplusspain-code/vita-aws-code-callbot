@@ -60,6 +60,7 @@ class AuroraFalsa:
         self.reservadas: dict[str, str] = {}
         self.contactos: dict[str, str] = {}
         self.fallos: dict[str, str] = {}
+        self.versiones: dict[str, str] = {}
         self.sentencias: list[str] = []
         self.error: Exception | None = None
         # Con True, la lectura devuelve también a quien ya está reservado.
@@ -80,6 +81,7 @@ class AuroraFalsa:
             if valores["person_id"] in self.reservadas:
                 return {"numberOfRecordsUpdated": 0}
             self.reservadas[valores["person_id"]] = valores["call_id"]
+            self.versiones[valores["call_id"]] = valores["script_version"]
         elif "connect_contact_id" in sql:
             self.contactos[valores["call_id"]] = valores["contact_id"]
         else:
@@ -450,6 +452,83 @@ def test_los_logs_de_core_y_adapters_salen_por_el_logger_del_handler(
     registro = logging.getLogger(paquete)
 
     assert modulo.logger.registered_handler in registro.handlers
+
+
+# --- Modo nova (MODO_CHECKIN) -------------------------------------------------
+
+FLUJO_NOVA_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+def test_sin_modo_checkin_sigue_el_guion(
+    mundo: tuple[AuroraFalsa, ConnectFalso],
+) -> None:
+    aurora, connect = mundo
+
+    _lanzar()
+
+    assert {c["ContactFlowId"] for c in connect.llamadas} == {FLUJO_ID}
+    assert set(aurora.versiones.values()) == {"checkin-v2"}
+
+
+@pytest.mark.parametrize("valor", ["", "NOVA", "otro", "nova "])
+def test_modo_invalido_falla_cerrado_a_guion_y_lo_registra(
+    mundo: tuple[AuroraFalsa, ConnectFalso],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    valor: str,
+) -> None:
+    aurora, connect = mundo
+    monkeypatch.setenv("MODO_CHECKIN", valor)
+    monkeypatch.setenv("CONNECT_FLUJO_CHECKIN_NOVA_ID", FLUJO_NOVA_ID)
+
+    with caplog.at_level(logging.WARNING):
+        _lanzar()
+
+    assert {c["ContactFlowId"] for c in connect.llamadas} == {FLUJO_ID}
+    assert set(aurora.versiones.values()) == {"checkin-v2"}
+    if valor.strip():
+        assert "modo_checkin_invalido" in caplog.text
+        assert valor not in caplog.text.replace("modo_checkin_invalido", "")
+
+
+def test_modo_guion_explicito_no_necesita_el_flujo_nova(
+    mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MODO_CHECKIN", "guion")
+
+    assert _lanzar()["llamadas"] == 2
+
+
+def test_modo_nova_usa_el_flujo_nova_y_reserva_nova_v1(
+    mundo: tuple[AuroraFalsa, ConnectFalso], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aurora, connect = mundo
+    monkeypatch.setenv("MODO_CHECKIN", "nova")
+    monkeypatch.setenv("CONNECT_FLUJO_CHECKIN_NOVA_ID", FLUJO_NOVA_ID)
+
+    respuesta = _lanzar()
+
+    assert respuesta["llamadas"] == 2
+    assert {c["ContactFlowId"] for c in connect.llamadas} == {FLUJO_NOVA_ID}
+    assert set(aurora.versiones.values()) == {"nova-v1"}
+
+
+@pytest.mark.parametrize("valor", [None, "", "  ", "flujo con espacios"])
+def test_modo_nova_sin_flujo_valido_falla_al_arrancar(
+    mundo: tuple[AuroraFalsa, ConnectFalso],
+    monkeypatch: pytest.MonkeyPatch,
+    valor: str | None,
+) -> None:
+    aurora, connect = mundo
+    monkeypatch.setenv("MODO_CHECKIN", "nova")
+    if valor is not None:
+        monkeypatch.setenv("CONNECT_FLUJO_CHECKIN_NOVA_ID", valor)
+
+    with pytest.raises(ErrorConfiguracion, match="CONNECT_FLUJO_CHECKIN_NOVA_ID"):
+        _lanzar()
+
+    assert connect.llamadas == []
+    assert aurora.reservadas == {}
 
 
 # --- franja configurable (hotfix 1.0.1, decisión 60) ---------------------------

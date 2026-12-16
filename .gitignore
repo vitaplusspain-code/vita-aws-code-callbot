@@ -17,7 +17,7 @@ htmlcov/
 *.log
 
 # Copias locales de los flujos de Connect con el ARN real
-connect/*.local.json
+connect/**/*.local.json
 
 # Frontal de demo (secretos y datos con moviles)
 *.local.sql

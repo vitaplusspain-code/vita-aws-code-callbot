@@ -31,3 +31,19 @@ Implementa el puerto `Escalador` de `core/fin_llamada.py` en `core/escalar.py` (
 ## Sin verificar contra Aurora
 
 `UPDATE ... RETURNING` por la Data API con `formatRecordsAs=JSON` y el tipo de `count(*)` en el JSON se han simulado con Stubber; hay que confirmarlos en la primera prueba real.
+
+## Check-in de Nova (sin alerta)
+
+Un check-in de Nova puede escalar con `ServicioEscalado.escalar_checkin(call_id, motivo, *, desde_fin_llamada=False) -> ResultadoEscalado`. La usan la Lambda de herramientas (E1, durante la llamada) y la extracción (E2, tras colgar, con `desde_fin_llamada=True`).
+
+- **El código decide, el modelo informa.** `motivo` es uno de `MotivoCheckin` (`riesgo`, `ayuda`, `caida`, `malestar`); cualquier otro valor devuelve `motivo_no_valido` sin tocar la base ni llamar. El nivel sale de `MOTIVOS_CHECKIN` (`riesgo` y `caida` urgentes) y el texto de `FRASES_ESCALADO["p7_<motivo>"]`.
+- `call_id` sale de la base (por `connect_contact_id`), nunca de los argumentos del modelo.
+- Reutiliza la reclamación atómica, la caducidad y retoma de E2, la lista blanca, el consentimiento `alert_calls` y los intentos (máx. 3), con `checkin=True` en el repositorio (`purpose = 'checkin'`).
+- La fila hija es un `alert_notice` sin `alert_id`, regla ni severidad, con `parent_call_id`. Exige la migración **0016** del repo de infra; el índice único `(parent_call_id, alert_contact_id, attempt)` impide dos avisos por la misma llamada y intento.
+- `escalar(Escalada)` con un `checkin` sigue siendo `no_aplica` (el guion P7 no escala).
+- **Ventana (la aplica el SQL de la reclamación):** E1 solo reclama una llamada aún en curso (`ended_at IS NULL`) y de menos de `VENTANA_CHECKIN_S` (6 h); E2 solo una que terminó hace menos de 6 h (la transcripción llega tarde). Fuera de ella no se escala (`ya_escalada`).
+
+### Limitaciones conocidas
+
+- Si E1 avisó con un motivo no urgente y E2 detecta después uno urgente, no se vuelve a avisar (la reclamación ya está hecha), como en los protocolos.
+- Los motivos se refieren a lo que pasa ahora, no a hechos pasados: la extracción no debe escalar por algo que la persona cuenta como ya ocurrido.

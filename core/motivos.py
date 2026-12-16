@@ -102,6 +102,7 @@ _CIERRE_URGENTE = (
 )
 _UBICACION = " Puedes ver su última ubicación en la aplicación de VitaPlus."
 _LLAMADO = "Hemos llamado a {persona} porque "
+_HABLADO = "Hemos hablado con {persona} en su llamada diaria y "
 _CAIDA = "se ha detectado una posible caída y "
 _SIN_MOVIMIENTO = "se ha detectado un periodo largo sin movimiento y "
 _FUERA_ZONA = "ha salido de su zona habitual y "
@@ -173,6 +174,20 @@ FRASES_ESCALADO: Mapping[str, str] = MappingProxyType(
             _LLAMADO + _FUERA_ZONA + "no ha contestado a nuestra llamada.",
             urgente=True,
             ubicacion=True,
+        ),
+        # Check-in de Nova (sin alerta): motivo cerrado que informa el modelo.
+        "p7_riesgo": _escalado(
+            _HABLADO + "durante la llamada ha dicho algo que nos preocupa.",
+            urgente=True,
+        ),
+        "p7_ayuda": _escalado(
+            _HABLADO + "nos ha dicho que necesita ayuda.", urgente=False
+        ),
+        "p7_caida": _escalado(
+            _HABLADO + "nos ha contado que se ha caído.", urgente=True
+        ),
+        "p7_malestar": _escalado(
+            _HABLADO + "nos ha dicho que no se encuentra bien.", urgente=False
         ),
     }
 )

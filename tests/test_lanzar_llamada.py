@@ -13,6 +13,7 @@ import boto3
 import pytest
 from botocore.stub import Stubber
 
+import handlers.http as http
 import handlers.lanzar_llamada as modulo
 from adapters.connect import ConnectAdapter
 from core.errores import ErrorCallbot, ErrorConfiguracion, ErrorConnect
@@ -277,7 +278,7 @@ def _json_con_bytes(total: int) -> str:
 
 def test_base64_en_el_limite_exacto_se_decodifica(cliente: ClienteFalso) -> None:
     codificado = base64.b64encode(_json_con_bytes(1024).encode()).decode()
-    assert len(codificado) == modulo._MAXIMO_BASE64
+    assert len(codificado) == http._MAXIMO_BASE64
 
     respuesta = lanzar(evento(codificado, base64_activo=True))
 
@@ -290,8 +291,8 @@ def test_base64_un_caracter_por_encima_del_limite_no_se_decodifica(
     def no_decodificar(*_: object, **__: object) -> bytes:
         raise AssertionError("no debería decodificar")
 
-    monkeypatch.setattr(modulo.base64, "b64decode", no_decodificar)
-    codificado = "A" * (modulo._MAXIMO_BASE64 + 1)
+    monkeypatch.setattr(http.base64, "b64decode", no_decodificar)
+    codificado = "A" * (http._MAXIMO_BASE64 + 1)
 
     respuesta = lanzar(evento(codificado, base64_activo=True))
 
@@ -681,7 +682,7 @@ def test_el_logger_usa_el_servicio_callbot(
 
 
 def test_origen_de_una_excepcion_sin_traza_es_desconocido() -> None:
-    assert modulo._origen(RuntimeError("nunca lanzada")) == "desconocido"
+    assert http.origen_del_error(RuntimeError("nunca lanzada")) == "desconocido"
 
 
 @pytest.mark.parametrize("valor", [None, "", "false", "1", "yes"])

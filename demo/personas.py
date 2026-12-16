@@ -1,4 +1,4 @@
-"""Las tres opciones de la demo (los móviles no están aquí).
+"""Las cuatro opciones de la demo (los móviles no están aquí).
 
 Cada opción del desplegable es una persona mayor inventada (la que recibe la
 llamada de compañía, hito 2) y su familiar, que es una de las personas reales
@@ -32,21 +32,28 @@ PERSONAS: tuple[Persona, ...] = (
         etiqueta="Fran",
         mayor_id="d3e00000-0000-4000-8000-000000000011",
         nombre_mayor="Carmen",
-        nombre_familiar="Fran",
+        nombre_familiar="Gabriela",
         icono_mayor="👵",
     ),
     Persona(
         etiqueta="Tomás",
         mayor_id="d3e00000-0000-4000-8000-000000000012",
         nombre_mayor="Antonio",
-        nombre_familiar="Tomás",
+        nombre_familiar="Gabriela",
         icono_mayor="👴",
     ),
     Persona(
         etiqueta="Jaime",
         mayor_id="d3e00000-0000-4000-8000-000000000013",
         nombre_mayor="Remedios",
-        nombre_familiar="Jaime",
+        nombre_familiar="Gabriela",
+        icono_mayor="👵",
+    ),
+    Persona(
+        etiqueta="Gabriela",
+        mayor_id="d3e00000-0000-4000-8000-000000000014",
+        nombre_mayor="Dolores",
+        nombre_familiar="Gabriela",
         icono_mayor="👵",
     ),
 )

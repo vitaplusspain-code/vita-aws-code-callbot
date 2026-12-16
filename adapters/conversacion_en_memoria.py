@@ -8,8 +8,7 @@ from typing import Self
 
 from pydantic import TypeAdapter, ValidationError
 
-from core.checkin import Turno
-from core.checkin_guion import Trato
+from core.conversacion_comun import Trato, Turno
 from core.errores import ErrorConfiguracion
 from core.protocolos.catalogo import PROPOSITOS_CON_PROTOCOLO
 from core.puertos_checkin import PROPOSITO_CHECKIN, DatosConversacion

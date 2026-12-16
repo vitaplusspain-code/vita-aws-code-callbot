@@ -6,6 +6,7 @@ from typing import Any
 
 import streamlit as st
 from acciones import (
+    TIPO_AUTOLESION,
     Demo,
     ErrorDemo,
     EstadoLlamada,
@@ -25,6 +26,7 @@ from protocolos import (
     texto_escalado,
     texto_salida,
 )
+from vista_nova import pintar_ficha
 
 REFRESCO_S = 3
 ENFRIAMIENTO_S = 60
@@ -141,27 +143,38 @@ def _sondeo_caducado(hito: str) -> bool:
     return _pasado(_limite_sondeo(hito))
 
 
-def _guardado(call_id: str) -> tuple[int, bool]:
+def _hay_autolesion(senales: list[dict[str, Any]]) -> bool:
+    return any(fila.get("kind") == TIPO_AUTOLESION for fila in senales)
+
+
+def _guardado(call_id: str, *, terminada: bool = False) -> tuple[int, bool]:
     """Enseña lo guardado en la llamada; devuelve (observaciones, hay resumen)."""
     observaciones = _demo().observaciones(call_id)
     senales = _demo().senales_de_riesgo(call_id)
-    resumen = _demo().resumen(call_id)
+    ficha = _demo().ficha_nova(call_id)
+    resumen = ficha.resumen if ficha else _demo().resumen(call_id)
+    # Falla cerrado: en una llamada Nova, sin saber si hay autolesión, sin frases.
+    sin_frase = ficha is not None and (ficha.autolesion or _hay_autolesion(senales))
     izquierda, derecha = st.columns(2)
     with izquierda:
         st.markdown("**Observaciones**")
         for fila in observaciones:
             st.write(f"`{fila.get('indicator_code')}` → {_valor(fila)}")
-            _literal(fila.get("verbatim"))
+            if not sin_frase:
+                _literal(fila.get("verbatim"))
         if not observaciones:
             st.caption("Todavía nada.")
     with derecha:
         st.markdown("**Señales de riesgo**")
         for fila in senales:
             st.warning(f"Señal de riesgo: {fila.get('kind')}")
-            _literal(fila.get("verbatim"))
+            if not sin_frase:
+                _literal(fila.get("verbatim"))
         if not senales:
             st.caption("Ninguna.")
-    if resumen:
+    if ficha is not None:
+        pintar_ficha(st, _demo(), ficha, listo=terminada or bool(resumen))
+    elif resumen:
         st.info(resumen)
     return len(observaciones), bool(resumen)
 
@@ -270,7 +283,9 @@ def _pintar_estado() -> bool:
         with st.status(etiqueta_fase, state=situacion, expanded=True):
             observaciones, hay_resumen = 0, True
             if hito == HITO_COMPANIA:
-                observaciones, hay_resumen = _guardado(estado.call_id)
+                observaciones, hay_resumen = _guardado(
+                    estado.call_id, terminada=estado.fase in FASES_FINALES
+                )
             _metricas(estado, hito, observaciones, etiqueta_fase)
             if lanzada:
                 st.caption(AVISO_SIN_RESULTADO)

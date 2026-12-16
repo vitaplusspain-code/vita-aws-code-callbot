@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0 (2026-12-16)
+
+Conversación libre con Nova Sonic y cierre de la fase de pruebas del MVP. Pareja de `vita-aws-infra-callbot` 1.1.0.
+
+- **Conversación libre con Lupe (Nova Sonic en Amazon Connect):** flujo `connect/nova/`, modo de check-in `nova` y datos de la persona (nombre, trato, gustos y rutinas) escritos en la sesión del agente al empezar la llamada.
+- **Prompt v2 con guardarraíles:** se identifica como asistente, respeta el trato, no da consejos médicos ni dosis (frase fija), deriva al 112 o al 024 y no cambia de papel aunque se lo pidan.
+- **Emergencia en segundo plano:** la herramienta `emergencia` encola `nova-escalado`, que despierta Aurora, reintenta y llama al familiar de prioridad 1 con un `ClientToken` estable (sin llamadas duplicadas). El flujo solo dice que se avisa a la familia cuando el aviso está en curso.
+- **Resumen al colgar:** Contact Lens dispara la extracción, que resume la llamada con Claude Haiku (Bedrock) y la guarda en `callbot_checkin`. Requiere el formulario de caso de uso de Anthropic en la cuenta.
+- **`POST /pruebas`:** prueba los tres carriles (`comprobacion`, `emergencia` y `compania`) con la clave de la API, solo con personas de la base cuyo móvil está en la lista blanca.
+- **Datos de la demo:** Gabriela como familiar de prioridad 1 y Dolores como persona mayor nueva (`demo/correccion-gabriela-1-1-0.sql`).
+- **Documentación:** `docs/manual-integracion.md`, `docs/guia-pruebas-terminal.md` y `docs/guia-pruebas-sso-administrador.md`.
+
 ## 1.0.1 (2026-12-09)
 
 Hotfix sobre la 1.0.0. Pareja de `vita-aws-infra-callbot` 1.0.1.

@@ -29,8 +29,7 @@ from functools import lru_cache
 
 from pydantic import TypeAdapter, ValidationError
 
-from core.checkin import Observacion, Turno, trato_o_usted
-from core.checkin_guion import TEXTOS, Trato
+from core.conversacion_comun import TEXTOS, Observacion, Trato, Turno, trato_o_usted
 from core.errores import EstadoInvalido
 from core.interprete import InterpreteDeTipo, interpretar_frases
 from core.normalizar import limpiar_texto, normalizar
@@ -131,7 +130,7 @@ class TurnoProtocolo(Turno):
     conversación sigue): en ese caso `riesgo_absorbido` es `True`.
     """
 
-    estado: EstadoProtocolo  # type: ignore[assignment]
+    estado: EstadoProtocolo
     salida: Salida | None = None
     riesgo_absorbido: bool = field(default=False)
 

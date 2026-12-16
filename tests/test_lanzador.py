@@ -560,6 +560,15 @@ def test_sin_despertador_el_lanzamiento_es_el_de_siempre() -> None:
     assert resumen.llamadas == 1
 
 
+def test_la_version_reservada_se_puede_cambiar_a_nova() -> None:
+    repo = RepositorioDiarioFalso(candidatos_hoy=[_candidato()])
+    servicio = replace(_servicio(repo, CanalCheckinFalso()), version_guion="nova-v1")
+
+    servicio.lanzar(LUNES_18_00)
+
+    assert repo.reservas[0].version_guion == "nova-v1"
+
+
 # --- hora máxima configurable (hotfix 1.0.1) ----------------------------------
 
 

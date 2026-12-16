@@ -15,6 +15,7 @@ PERSONA = "Carmen"
 FAMILIAR = "Francisco"
 
 RECLAMACION = Reclamacion(ALERT_ID, PERSON_ID, "fall_confirmed", "critical")
+RECLAMACION_CHECKIN = Reclamacion(None, PERSON_ID, None, None)
 DESTINATARIO = Destinatario(contacto_id=CONTACTO_ID, nombre=FAMILIAR, telefono=TELEFONO)
 
 
@@ -40,14 +41,31 @@ class RepositorioEscaladoFalso:
     aviso_ya_salido: bool = False
     edad: float | None = 0.0
     retomadas: list[tuple[str, str, int]] = field(default_factory=list)
+    # Métodos llamados con `checkin=True`.
+    de_checkin: list[str] = field(default_factory=list)
+    padres_intentos: list[str] = field(default_factory=list)
+    reclamar_desde_fin: list[bool] = field(default_factory=list)
 
     def _fallar(self, metodo: str) -> None:
         self.orden.append(metodo)
         if metodo in self.errores:
             raise self.errores[metodo]
 
-    def reclamar(self, call_id: str, nivel: str) -> Reclamacion | None:
+    def _marca(self, metodo: str, checkin: bool) -> None:
+        if checkin:
+            self.de_checkin.append(metodo)
+
+    def reclamar(
+        self,
+        call_id: str,
+        nivel: str,
+        *,
+        checkin: bool = False,
+        desde_fin_llamada: bool = False,
+    ) -> Reclamacion | None:
         self._fallar("reclamar")
+        self.reclamar_desde_fin.append(desde_fin_llamada)
+        self._marca("reclamar", checkin)
         if self.reclamacion is None or self.reclamadas:
             return None
         self.reclamadas.append((call_id, nivel))
@@ -57,13 +75,19 @@ class RepositorioEscaladoFalso:
         self._fallar("aviso_salido")
         return self.aviso_ya_salido
 
-    def segundos_reclamada(self, call_id: str) -> float | None:
+    def segundos_reclamada(
+        self, call_id: str, *, checkin: bool = False
+    ) -> float | None:
         self._fallar("segundos_reclamada")
+        self._marca("segundos_reclamada", checkin)
         return self.edad
 
-    def retomar(self, call_id: str, nivel: str, caducidad_s: int) -> Reclamacion | None:
+    def retomar(
+        self, call_id: str, nivel: str, caducidad_s: int, *, checkin: bool = False
+    ) -> Reclamacion | None:
         """Atómica: solo una la retoma y solo si la reclamación caducó."""
         self._fallar("retomar")
+        self._marca("retomar", checkin)
         caducada = self.edad is not None and self.edad >= caducidad_s
         if self.reclamacion is None or self.retomadas or not caducada:
             return None
@@ -72,8 +96,9 @@ class RepositorioEscaladoFalso:
         self.edad = 0.0
         return self.reclamacion
 
-    def liberar(self, call_id: str) -> None:
+    def liberar(self, call_id: str, *, checkin: bool = False) -> None:
         self._fallar("liberar")
+        self._marca("liberar", checkin)
         self.liberadas.append(call_id)
         self.reclamadas.clear()
 
@@ -92,6 +117,13 @@ class RepositorioEscaladoFalso:
 
     def intentos_aviso(self, alert_id: str, contacto_id: str) -> IntentosAviso:
         self._fallar("intentos_aviso")
+        return self.intentos
+
+    def intentos_aviso_checkin(
+        self, parent_call_id: str, contacto_id: str
+    ) -> IntentosAviso:
+        self._fallar("intentos_aviso_checkin")
+        self.padres_intentos.append(parent_call_id)
         return self.intentos
 
     def reservar_aviso(self, reserva: ReservaEscalado) -> bool:

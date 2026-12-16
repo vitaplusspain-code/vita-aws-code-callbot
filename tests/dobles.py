@@ -64,9 +64,13 @@ class CanalFalso:
     contact_id: str = "contacto-1"
     error: Exception | None = None
     llamadas: list[tuple[str, MensajeAviso]] = field(default_factory=list)
+    tokens: list[str | None] = field(default_factory=list)
 
-    def iniciar_llamada(self, destino: str, mensaje: MensajeAviso) -> str:
+    def iniciar_llamada(
+        self, destino: str, mensaje: MensajeAviso, token: str | None = None
+    ) -> str:
         self.llamadas.append((destino, mensaje))
+        self.tokens.append(token)
         if self.error is not None:
             raise self.error
         return self.contact_id

@@ -17,6 +17,7 @@ __all__ = [
     "parsear_aviso_alerta",
     "parsear_aviso_json",
     "parsear_cuerpo_json",
+    "validar_cuerpo_json",
 ]
 
 TAMANO_MAXIMO_CUERPO = 1024
@@ -86,6 +87,18 @@ def parsear_cuerpo_json(cuerpo: str | bytes | None) -> Aviso | AvisoAlerta:
     if isinstance(datos, dict) and datos.keys() == {"alert_id"}:
         return parsear_aviso_alerta(datos)
     return parsear_aviso(datos)
+
+
+def validar_cuerpo_json[T: BaseModel](modelo: type[T], cuerpo: str | bytes | None) -> T:
+    """Decodifica un cuerpo JSON (acotado, sin claves repetidas) y lo valida.
+
+    Cualquier fallo es `AvisoInvalido` con un mensaje fijo, sin reflejar nada
+    de lo que envió el cliente.
+    """
+    datos, problema = _cargar_json(cuerpo)
+    if problema:
+        raise AvisoInvalido(problema)
+    return _validar(modelo, datos)
 
 
 def _cargar_json(cuerpo: object) -> tuple[object, str | None]:

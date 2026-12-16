@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 
-from core.checkin_guion import TipoRespuesta, Trato
+from core.conversacion_comun import TipoRespuesta, Trato
 from core.riesgo import TipoRiesgo
 
 __all__ = ["Escalado", "Nodo", "Protocolo", "Salida", "TipoRespuesta"]
