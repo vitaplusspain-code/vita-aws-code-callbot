@@ -135,5 +135,3 @@ En cualquier otro caso, la regla es sencilla: avisar a Francisco.
 - No pruebes el carril `emergencia` en directo hasta que Francisco te confirme que está desplegada la nueva versión con las emergencias de Nova.
 - Cada petición cuenta para el cupo diario. No repitas pruebas en bucle.
 - No reenvíes la dirección ni la clave: si se te ha escapado, avisa a Francisco para que la cambie.
-
-Si eres administrador de la cuenta de AWS y necesitas llamar a un número que no está en la lista, tienes la [guía con SSO](guia-pruebas-sso-administrador.md).
