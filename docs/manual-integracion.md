@@ -89,6 +89,8 @@ Ejemplo de error (`409`):
 
 Programa la web contra el `codigo`, no contra el `mensaje`.
 
+Para probar por terminal: el equipo funcional usa [guia-pruebas-terminal.md](guia-pruebas-terminal.md), con `POST /pruebas` y la clave. El administrador de AWS puede además llamar a cualquier número con su SSO, directamente contra Connect: [guia-pruebas-sso-administrador.md](guia-pruebas-sso-administrador.md).
+
 ## 4. URLs y clave
 
 - **URLs:** no se escriben a mano en ninguna parte: salen de los outputs del despliegue (`AvisosUrl` y `PruebasUrl`, en los outputs de la plantilla `template.yaml`). Son dos rutas de la misma API.
