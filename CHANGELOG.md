@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.1 (sin publicar)
+## 1.1.1 (2026-12-22)
 
 Hotfix de documentación sobre la 1.1.0. No cambia el código de las Lambdas ni las plantillas: no hay que redesplegar. Pareja de `vita-aws-infra-callbot` 1.1.1.
 
