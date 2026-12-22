@@ -1,6 +1,9 @@
 # Frontal de demo del callbot
 
-Pantalla de Streamlit para lanzar los dos hitos y los protocolos P2 a P4 contra el AWS real de `vita-dev`:
+Pantalla de Streamlit para lanzar los dos hitos y los protocolos P2 a P4 contra el AWS real de `vita-dev`. Cada botón hace sonar un móvil de verdad.
+
+Es una herramienta del equipo del callbot: necesita los datos de la base de dev y la clave de la API. Para hacer pruebas desde VitaPlus no hace falta: usa [la guía por terminal](../docs/guia-pruebas-terminal.md) o [la guía del administrador](../docs/guia-pruebas-sso-administrador.md).
+
 
 - **Hito 1, Aviso urgente al familiar:** crea una alerta nueva (SOS o caída) en `callbot.callbot_open_alert` y llama a `POST {CALLBOT_API_URL}/avisos` con la clave de API. El API siempre responde 202, así que lo que de verdad pasó se ve en el estado (`callbot_call`).
 - **Hito 2, Llamada de compañía:** pone la hora de llamada de la persona elegida en «ahora» (Madrid), borra su check-in de hoy e invoca la Lambda del lanzador. Después enseña lo que se va guardando (observaciones, señales de riesgo y resumen).
@@ -10,11 +13,12 @@ Pantalla de Streamlit para lanzar los dos hitos y los protocolos P2 a P4 contra 
   | Opción | `rule_id` | `severity` | `detail` |
   |---|---|---|---|
   | P2 | `watch_alarm` | `critical` | `{"kind": "fall"}` |
-  | P3 | `inactivity` (provisional, pendiente de Jaime) | `high` | `{"inactive_minutes": 180}` |
+  | P3 | `inactivity` (provisional, pendiente de confirmar con el administrador de AWS de VitaPlus) | `high` | `{"inactive_minutes": 180}` |
   | P4 | `unexpected_exit` | `high` | `{"zone": "casa"}` |
 
-  Los `rule_id` están en `demo/protocolos.py` y deben coincidir con `core/protocolos/catalogo.py` (hay un test que lo comprueba cuando el core esté integrado).
+  Los `rule_id` están en `demo/protocolos.py` y deben coincidir con `core/protocolos/catalogo.py`, y un test lo comprueba.
 
+- **Modo de la llamada de compañía:** lo decide el parámetro `ModoCheckin` del despliegue. Con `guion` llama el check-in con guion; con `nova`, la conversación libre. (`POST /pruebas` con `compania` usa siempre Nova.)
 - **Llamadas `nova-v1` (hito 2):** además enseñan resumen, temas de seguimiento, observaciones (indicador, valor y frase) y señales de riesgo, y un desplegable «Transcripción» (turnos Mayor / VITA, solo `CUSTOMER` es el mayor) leído del JSON de Contact Lens en S3; si aún no ha llegado sale un aviso con botón «Refrescar». Con autolesión no se enseña ninguna frase ni la transcripción.
 - La transcripción necesita la variable opcional `TRANSCRIPCIONES_BUCKET` (añádela a `demo/.env.local`; sin ella el desplegable no sale) y permiso `s3:GetObject` sobre esa clave.
 
@@ -28,7 +32,7 @@ El lanzador es **global**: llama a cualquier persona de la base de dev que tenga
 - las otras tres personas de la demo pasan a `call_time = NULL` (reposo): el lanzador solo lee y reserva perfiles con hora, así que no se las llama a ninguna hora, con cualquier franja (no hace falta migración);
 - `datos-demo.sql` ya arranca a las cuatro en reposo (`call_time = NULL`).
 
-Decisión 60: en el MVP no hay límites de hora, así que la franja son las 24 h (de 00:00 a 23:59) y la interfaz nunca avisa de «fuera de franja». Se puede estrechar con las variables opcionales `FRANJA_HORA_INICIO` y `FRANJA_HORA_FIN` (`HH:MM`, de 00:00 a 23:59, con el inicio menor que el fin; si no valen, 00:00 y 23:59) en `.env.local`; deben coincidir con los parámetros `FranjaHoraInicio` y `FranjaHoraFin` del despliegue. Con los valores de producción (`FRANJA_HORA_INICIO=09:00` y `FRANJA_HORA_FIN=20:45`), fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra; una llamada sin cerrar desde hace más de 10 minutos (el flujo de Connect falló antes de llegar a la Lambda) sale como «Sin resultado registrado» y no bloquea.
+En el MVP no hay límites de hora, así que la franja son las 24 h (de 00:00 a 23:59) y la interfaz nunca avisa de «fuera de franja». Se puede estrechar con las variables opcionales `FRANJA_HORA_INICIO` y `FRANJA_HORA_FIN` (`HH:MM`, de 00:00 a 23:59, con el inicio menor que el fin; si no valen, 00:00 y 23:59) en `.env.local`; deben coincidir con los parámetros `FranjaHoraInicio` y `FranjaHoraFin` del despliegue. Con los valores de producción (`FRANJA_HORA_INICIO=09:00` y `FRANJA_HORA_FIN=20:45`), fuera de 09:00 a 20:45 (Madrid) la interfaz avisa y no toca nada. Si ya hay una llamada de hoy de esa persona marcando o en curso, el hito 2 se niega a empezar otra; una llamada sin cerrar desde hace más de 10 minutos (el flujo de Connect falló antes de llegar a la Lambda) sale como «Sin resultado registrado» y no bloquea.
 
 En el hito 1 el flujo de aviso no guarda el resultado de la llamada: la pantalla sondea ~60 s y acaba en «Llamada realizada» (sin duración), sin saber si el familiar contestó o reconoció el aviso. El botón «Llamar» se bloquea 60 s tras cada pulsación (todas las opciones).
 
@@ -45,12 +49,12 @@ Si al minuto no aparece ninguna fila de protocolo para la alerta, la pantalla av
 
 Los comandos son de PowerShell, desde `vita-aws-code-callbot/demo/` salvo los de la carga de datos.
 
-1. **Entorno.** Copia `.env.example` a `.env.local` y rellénalo. `CALLBOT_API_URL` es la URL base del stage (la salida `AvisosUrl` sin el `/avisos` final, por ejemplo `https://xxxx.execute-api.eu-west-1.amazonaws.com/v1`). `AWS_REGION=eu-west-1`, `AWS_PROFILE=vita-dev-callbot`, `LANZADOR_FUNCION=vita-dev-callbot-lanzar-checkin`. Si falta alguna variable, la pantalla lo dice al arrancar. `.env.local` está ignorado por git.
-2. **Migración previa y código desplegado.** Hace falta la `0014_alerta_detalle.sql` (columna `callbot_open_alert.detail`) aplicada y el código de `develop` desplegado: el bloque E (frase por tipo de alerta) ya está integrado en `develop` (merge `085c3f7` en código y `849603c` en infra).
+1. **Entorno.** Copia `.env.example` a `.env.local` y rellénalo. Son obligatorias `CALLBOT_API_URL`, `CALLBOT_API_KEY`, `DB_CLUSTER_ARN`, `DB_SECRET_ARN`, `DB_NAME`, `LANZADOR_FUNCION`, `AWS_REGION` y `AWS_PROFILE`. `CALLBOT_API_URL` es la URL base del stage (la salida `AvisosUrl` sin el `/avisos` final, por ejemplo `https://xxxx.execute-api.eu-west-1.amazonaws.com/v1`). `AWS_REGION=eu-west-1`, `AWS_PROFILE=vita-dev-callbot`, `LANZADOR_FUNCION=vita-dev-callbot-lanzar-checkin`. Si falta alguna variable, la pantalla lo dice al arrancar. `.env.local` está ignorado por git.
+2. **Migración previa y código desplegado.** Hace falta la `0014_alerta_detalle.sql` (columna `callbot_open_alert.detail`) aplicada y la versión 1.1.0 desplegada.
 3. **Datos.** Copia `datos-demo.sql` a `datos-demo.local.sql` (también ignorado por git) y, con «Reemplazar todo» en el editor, sustituye `<MOVIL_FRANCISCO>`, `<MOVIL_TOMAS>`, `<MOVIL_JAIME>` y `<MOVIL_GABRIELA>` por los móviles (formato `+34...`). Comprueba que no quedan huecos con `--dry-run` y cárgalo. Desde `vita-aws-infra-callbot/`, en una línea (como en `DESPLIEGUE.md`):
 
    ```powershell
-   ..\vita-aws-code-callbot\.venv\Scripts\python.exe scripts\aplicar_sql.py --resource-arn <ARN_CLUSTER> --secret-arn <ARN_SECRETO> --database <BASE> --fichero ..\vita-aws-code-callbot\demo\datos-demo.local.sql --profile vita-dev-callbot --region eu-west-1
+   ..\vita-aws-code-callbot\.venv\Scripts\python.exe scripts\aplicar_sql.py --resource-arn '<ARN_CLUSTER>' --secret-arn '<ARN_SECRETO>' --database '<BASE>' --fichero ..\vita-aws-code-callbot\demo\datos-demo.local.sql --profile vita-dev-callbot --region eu-west-1
    ```
 
    Es reaplicable (`ON CONFLICT DO NOTHING`), pero si cambias un móvil después de cargarlo no se actualiza: borra antes esas filas.
@@ -69,7 +73,7 @@ Qué significa cada cosa en la demo: la etiqueta del desplegable (Fran, Tomás, 
 
 Las bases nuevas no la necesitan: `datos-demo.sql` ya incluye todo esto (con el hueco extra `<MOVIL_GABRIELA>`).
 
-> **Antes de probar:** los 4 móviles tienen que estar en `ListaBlanca` del despliegue y sus dueños (Tomás, Jaime y Gabriela) tienen que haber dado el OK a recibir llamadas. Sin lista blanca el lanzador no llama (la pantalla lo avisa) y el aviso se descarta.
+> **Antes de probar:** los 4 móviles tienen que estar en `ListaBlanca` del despliegue y sus dueños (Fran, Tomás, Jaime y Gabriela) tienen que haber dado el OK a recibir llamadas. Sin lista blanca el lanzador no llama (la pantalla lo avisa) y el aviso se descarta.
 
 ## Cada vez que se usa
 
@@ -88,12 +92,12 @@ El compose monta solo `${USERPROFILE}/.aws/config` en solo lectura (`:ro`), nunc
 
 Cuando la sesión caduca, la pantalla dice «La sesión de AWS ha caducado: haz `aws sso login --profile vita-dev-callbot` y recarga la página»; no hace falta reiniciar el contenedor.
 
-## Permisos que se suponen (sin comprobar)
+## Permisos que necesita el perfil
 
-El perfil `callbot-dev` necesitaría, además de lo que ya usa `aplicar_sql.py`:
+El perfil `callbot-dev` necesita, además de lo que ya usa `aplicar_sql.py`:
 
 - Data API sobre el clúster: `rds-data:ExecuteStatement` (y `secretsmanager:GetSecretValue` del secreto, que ya usan los Lambdas y `aplicar_sql.py`);
-- `lambda:InvokeFunction` sobre `vita-dev-callbot-lanzar-checkin`, **sin comprobar** (el plan lo marca como duda). Si no lo tiene, el hito 2 hay que lanzarlo por una ruta nueva del API Gateway con la misma clave.
+- `lambda:InvokeFunction` sobre `vita-dev-callbot-lanzar-checkin` (hito 2). Sin él, usa `POST /pruebas` con `compania`.
 
 ## Cosas a tener en cuenta
 
@@ -103,4 +107,4 @@ El perfil `callbot-dev` necesitaría, además de lo que ya usa `aplicar_sql.py`:
 
 ## Tests
 
-Desde `vita-aws-code-callbot/` (o el worktree): `.venv\Scripts\python.exe -m pytest tests\demo --cov=acciones --cov=personas --cov=protocolos`. `app.py` no se prueba ni cuenta en la cobertura: es solo la capa fina de Streamlit, que no está en el entorno de tests.
+Desde `vita-aws-code-callbot/` (o el worktree): `.venv\Scripts\python.exe -m pytest tests\demo --cov=acciones --cov=personas --cov=protocolos --cov=vista_nova`. `app.py` no se prueba ni cuenta en la cobertura: es solo la capa fina de Streamlit, que no está en el entorno de tests.
