@@ -112,3 +112,17 @@ def test_reintentos_separa_alert_id_y_demo(contrato: str) -> None:
     assert "reserva atómica" in seccion
     assert "demo" in seccion
     assert "duplicadas" in seccion
+
+
+def test_contrato_pone_la_produccion_en_sns(contrato: str) -> None:
+    assert "En producción las alertas entran por [SNS]" in contrato
+    assert "`vita-dev-callbot-avisar-sns`" in contrato
+    assert "`POST /pruebas`" in contrato
+
+
+def test_contrato_no_tiene_restos_internos(contrato: str) -> None:
+    assert re.search(r"Jaime|Francisco|no_subir|[Dd]ecisión \d", contrato) is None
+
+
+def test_contrato_no_contiene_url_real(contrato: str) -> None:
+    assert "execute-api" not in contrato.replace("<api-id>.execute-api.", "")
