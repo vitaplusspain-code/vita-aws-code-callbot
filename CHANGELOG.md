@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.2 (2026-12-22)
+
+Hotfix de comentarios sobre la 1.1.1. No cambia la lógica: no hay que redesplegar. Pareja de `vita-aws-infra-callbot` 1.1.2.
+
+- **Comentarios:** se nombran roles (VitaPlus, administrador de AWS) en lugar de personas, sin rutas internas.
+- **Tests:** uno nuevo evita que vuelvan a aparecer.
+
 ## 1.1.1 (2026-12-22)
 
 Hotfix de documentación sobre la 1.1.0. No cambia el código de las Lambdas ni las plantillas: no hay que redesplegar. Pareja de `vita-aws-infra-callbot` 1.1.1.

@@ -2,8 +2,8 @@
 
 El cuerpo trae la fila de la alerta y datos de los cuidadores. Aquí no se usa
 nada de eso ni se refleja en ningún error (decisión 42). El nombre exacto del
-campo del id está pendiente de confirmar con Jaime, así que se aceptan las
-formas plausibles y se valida el formato (UUID).
+campo del id está pendiente de confirmar con VitaPlus, así que se aceptan
+las formas plausibles y se valida el formato (UUID).
 """
 
 import json

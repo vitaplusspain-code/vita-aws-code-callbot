@@ -26,7 +26,7 @@ __all__ = [
 REGLA_CAIDA_CONFIRMADA = "fall_confirmed"
 REGLA_ALARMA_RELOJ = "watch_alarm"
 REGLA_SALIDA_INESPERADA = "unexpected_exit"
-# Provisional: depende de la respuesta de Jaime (J1).
+# Provisional: falta acordar con VitaPlus el `rule_id` definitivo.
 REGLA_INACTIVIDAD = "inactivity"
 
 KIND_CAIDA = "fall"

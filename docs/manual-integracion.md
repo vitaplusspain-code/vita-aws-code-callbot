@@ -2,7 +2,7 @@
 
 Para quien integra la web y el backend de VitaPlus con el callbot: qué llamar, qué responde y qué ocurre después. El detalle de `POST /avisos` y de la entrada por SNS está en [contrato-api.md](contrato-api.md).
 
-Estado: la versión desplegada y probada en desarrollo es la 1.1.0. La 1.1.1 solo cambia documentación y no requiere redesplegar. Producción no está desplegada todavía.
+Estado: la versión desplegada y probada en desarrollo es la 1.1.0. Las versiones 1.1.1 y 1.1.2 solo cambian documentación y comentarios, y no requieren redesplegar. Producción no está desplegada todavía.
 
 ## Qué endpoint uso
 

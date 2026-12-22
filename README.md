@@ -50,7 +50,7 @@ Las demás Lambdas las invocan AWS o Connect durante la llamada o después de el
 
 ## Estado
 
-La versión 1.1.0 está desplegada en desarrollo y se probó el 16/12/2026: los tres carriles, una emergencia durante una conversación de compañía y la transcripción y el audio en S3. El resumen con Claude Haiku está implementado, pero no se genera hasta rellenar en la cuenta de AWS el formulario de caso de uso de Anthropic en Bedrock. La versión 1.1.1 solo cambia documentación.
+La versión 1.1.0 está desplegada en desarrollo y se probó el 16/12/2026: los tres carriles, una emergencia durante una conversación de compañía y la transcripción y el audio en S3. El resumen con Claude Haiku está implementado, pero no se genera hasta rellenar en la cuenta de AWS el formulario de caso de uso de Anthropic en Bedrock. Las versiones 1.1.1 y 1.1.2 solo cambian documentación y comentarios.
 
 ## Regiones
 
