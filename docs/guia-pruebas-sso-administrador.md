@@ -1,72 +1,111 @@
 # Guía de llamadas de prueba con SSO (administrador de AWS)
 
-Para el administrador de la cuenta de AWS de VitaPlus. Con esta guía se lanza desde PowerShell una conversación de compañía con Lupe (Nova Sonic) **a cualquier número**, directamente contra Amazon Connect y con tu sesión de SSO.
+Para el administrador de AWS de VitaPlus. Cubre dos cosas:
 
-Para probar los tres carriles tal y como funcionan en el servicio real, usa `POST /pruebas` ([guia-pruebas-terminal.md](guia-pruebas-terminal.md)). Esta guía es para lo que esa ruta no permite: llamar a un número que no está en la base de datos ni en la lista blanca.
+- **Los tres carriles con `POST /pruebas`** (sección 3): obtienes tú mismo la dirección y la clave.
+- **Una llamada directa a cualquier número** (sección 4): una conversación de compañía con VITA (voz Lupe, Nova Sonic) contra Amazon Connect, sin pasar por la API.
 
-## 1. Qué hace y qué no hace
+Para probar el servicio tal y como funciona, usa la primera. Las órdenes hacen sonar móviles de verdad.
 
-La llamada sale directamente de Connect con el flujo `vita-dev-callbot-flujo-checkin-nova`. No pasa por la API, así que:
+## 1. Requisitos
 
-- **Se salta la lista blanca.** Puedes llamar a cualquier número.
-- **No gasta cupo** de la API ni deja registro de aviso en la base de datos.
-- **Lupe no sabe con quién habla.** Si no hay llamada registrada, la Lambda de datos de sesión devuelve `sin_llamada` y la conversación empieza sin nombre ni trato personal. Los guardarraíles se mantienen: se identifica como asistente, no da consejos médicos y deriva al 112.
-- **Las emergencias no avisan a nadie.** Si durante la llamada se dice «me he caído», Lupe responde como siempre, pero no hay persona asociada y no se llama a ningún familiar.
+- Windows PowerShell y AWS CLI v2.
+- Un perfil de SSO de la cuenta `vita-dev`. Si no lo tienes, créalo una vez con `aws configure sso`.
+- Permisos para la sección 3: `cloudformation:DescribeStacks` y `apigateway:GET` sobre las claves de API (`eu-west-1`).
+- Permisos para la sección 4: `lambda:GetFunctionConfiguration` (`eu-west-1`) y `connect:StartOutboundVoiceContact` (`eu-central-1`).
 
-Para probar con nombre, trato y aviso a la familia, usa `POST /pruebas`.
+## 2. Iniciar sesión (cada vez que abras PowerShell)
 
-## 2. Requisitos
-
-- AWS CLI v2 instalada.
-- Un perfil de SSO de la cuenta con permiso para `connect:ListInstances`, `connect:ListContactFlows`, `connect:ListPhoneNumbers` y `connect:StartOutboundVoiceContact` en `eu-central-1`. Si no tienes perfil, créalo una vez con `aws configure sso`.
-- Que el país del número esté permitido en la instancia de Connect. España está permitida. Los móviles británicos (+447) están bloqueados.
-
-## 3. Preparación (cada vez que abras PowerShell)
-
-Copia el bloque y pégalo. Te pide el nombre de tu perfil de SSO, abre el navegador para iniciar sesión y saca los identificadores de Connect. Los identificadores no se escriben en ningún documento: se calculan cada vez.
+Pega las líneas **de una en una**. La primera te pide el nombre de tu perfil.
 
 ```powershell
 $Perfil = (Read-Host 'Nombre de tu perfil de SSO').Trim()
-$Region = 'eu-central-1'
+```
+
+```powershell
 aws sso login --profile $Perfil
-$Inst = aws connect list-instances --region $Region --profile $Perfil `
-    --query "InstanceSummaryList[?InstanceAlias=='vita-dev-callbot'].Id" --output text
-$FlujoNova = aws connect list-contact-flows --instance-id $Inst --region $Region --profile $Perfil `
-    --query "ContactFlowSummaryList[?Name=='vita-dev-callbot-flujo-checkin-nova'].Id" --output text
-$Origen = aws connect list-phone-numbers --instance-id $Inst --region $Region --profile $Perfil `
-    --query "PhoneNumberSummaryList[0].PhoneNumber" --output text
-if ($Inst -and $FlujoNova -and $Origen) {
+```
+
+## 3. Los tres carriles con `POST /pruebas`
+
+Pega este bloque. Lee la dirección y la clave del despliegue. La clave no se muestra en pantalla ni se guarda en disco.
+
+```powershell
+$Pila = 'vita-dev-callbot-avisos'
+$UrlPruebas = aws cloudformation describe-stacks --stack-name $Pila --region eu-west-1 --profile $Perfil --query "Stacks[0].Outputs[?OutputKey=='PruebasUrl'].OutputValue" --output text
+$IdClave = aws cloudformation describe-stacks --stack-name $Pila --region eu-west-1 --profile $Perfil --query "Stacks[0].Outputs[?OutputKey=='AvisosApiKeyId'].OutputValue" --output text
+$ClaveSegura = $null
+if ($UrlPruebas -and $IdClave) {
+    $ClaveSegura = ConvertTo-SecureString -AsPlainText -Force -String (aws apigateway get-api-key --api-key $IdClave --include-value --region eu-west-1 --profile $Perfil --query value --output text)
+}
+if ($ClaveSegura) {
     Write-Host 'Preparado.' -ForegroundColor Green
 } else {
-    Write-Host 'Falta algún dato: revisa el perfil, la región y los nombres.' -ForegroundColor Red
+    Write-Host 'Falta algún dato: revisa el perfil, los permisos y el mensaje de arriba.' -ForegroundColor Red
 }
 ```
 
-Si sale `Preparado.` en verde, sigue con el paso 4. La sesión de SSO caduca al cabo de un rato; si un comando da un error de token, repite `aws sso login --profile $Perfil`.
-
-## 4. Llamar
-
-**Aviso: este bloque hace sonar un móvil de verdad.** Avisa antes a quien va a recibir la llamada.
-
-Copia el bloque y pégalo. Pide el número en formato internacional (`+34` seguido de los 9 dígitos, por ejemplo) y pide confirmación antes de llamar. Para llamar a otro número, vuelve a pegar el mismo bloque.
+Con `Preparado.` en verde, sigue en [guia-pruebas-terminal.md](guia-pruebas-terminal.md): pega **solo el bloque del paso 3** (los pasos 1 y 2 ya están hechos) y lanza:
 
 ```powershell
-$Movil = (Read-Host 'Número con prefijo, por ejemplo +34600000000').Trim() -replace '\s', ''
-if ($Movil -notmatch '^\+\d{8,15}$') {
-    Write-Host 'Número no válido: tiene que empezar por + y llevar solo dígitos.' -ForegroundColor Red
-} elseif ((Read-Host "Va a sonar $Movil. Escribe SI para llamar") -ne 'SI') {
-    Write-Host 'Cancelado.'
-} else {
-    $Cid = aws connect start-outbound-voice-contact --instance-id $Inst `
-        --contact-flow-id $FlujoNova --destination-phone-number $Movil `
-        --source-phone-number $Origen --region $Region --profile $Perfil `
-        --query ContactId --output text
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "OK: llamada lanzada. ContactId: $Cid" -ForegroundColor Green
+Llamar Carmen comprobacion
+```
+
+En esa guía están los tres carriles, qué móvil suena y los errores. El cupo es de 20 peticiones al día, compartidas con los avisos.
+
+## 4. Llamada directa a cualquier número
+
+### 4.1. Qué hace y qué no hace
+
+La llamada sale de Connect con el flujo `vita-dev-callbot-flujo-checkin-nova`:
+
+- **Se salta la lista blanca.** Llama solo a personas que hayan aceptado la prueba.
+- **No gasta cupo** de la API ni deja registro de la llamada en la base de datos.
+- **La llamada se graba y se transcribe** en la cuenta (Contact Lens). Avísalo a quien la reciba.
+- **VITA no sabe con quién habla:** la conversación empieza sin nombre ni trato personal. Se identifica como asistente, no da consejos médicos y deriva al 112.
+- **Las emergencias no avisan a nadie, aunque la llamada lo diga.** Si se cuenta algo grave, puede oírse «Estamos avisando a su familia. Llame ahora al 112» y colgar. No hay persona asociada: no se llama a ningún familiar y el fallo queda en los registros del escalado. No uses esta ruta para probar emergencias, y explícaselo a quien reciba la llamada.
+
+### 4.2. Preparación
+
+Con la sesión iniciada (sección 2), pega este bloque. Toma la instancia, el flujo y el número de origen de la configuración del servicio desplegado, así que son los mismos que usa `POST /pruebas`.
+
+```powershell
+function Leer-Variable($Nombre) {
+    aws lambda get-function-configuration --function-name vita-dev-callbot-pruebas --region eu-west-1 --profile $Perfil --query "Environment.Variables.$Nombre" --output text
+}
+$Inst = Leer-Variable 'CONNECT_INSTANCE_ID'
+$FlujoNova = Leer-Variable 'CONNECT_FLUJO_CHECKIN_NOVA_ID'
+$Origen = Leer-Variable 'CONNECT_NUMERO_ORIGEN'
+function Llamar-Numero([string]$Movil) {
+    $Movil = $Movil -replace '\s', ''
+    if ($Movil -notmatch '^\+\d{8,15}$') {
+        Write-Host 'Número no válido: entre comillas, con + y solo dígitos.' -ForegroundColor Red
+    } elseif (-not ($Inst -and $FlujoNova -and $Origen)) {
+        Write-Host 'Falta la preparación: repite la sección 4.2.' -ForegroundColor Red
+    } elseif ((Read-Host "Va a sonar $Movil. Escribe SI para llamar") -ne 'SI') {
+        Write-Host 'Cancelado.'
     } else {
-        Write-Host 'FALLO: revisa el mensaje de arriba (sección 5).' -ForegroundColor Red
+        $Cid = aws connect start-outbound-voice-contact --instance-id $Inst --contact-flow-id $FlujoNova --destination-phone-number $Movil --source-phone-number $Origen --region eu-central-1 --profile $Perfil --query ContactId --output text
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "OK: llamada lanzada. ContactId: $Cid" -ForegroundColor Green
+        } else {
+            Write-Host 'FALLO: revisa el mensaje de arriba (sección 5).' -ForegroundColor Red
+        }
     }
 }
+if ($Inst -and $FlujoNova -and $Origen) {
+    Write-Host 'Preparado.' -ForegroundColor Green
+} else {
+    Write-Host 'Falta algún dato: revisa el perfil y los permisos.' -ForegroundColor Red
+}
+```
+
+### 4.3. Llamar
+
+Escribe la orden con el número entre comillas, en formato internacional, sustituyendo las equis. Antes de llamar pide que escribas `SI`.
+
+```powershell
+Llamar-Numero '+34XXXXXXXXX'
 ```
 
 El `ContactId` sirve para buscar la llamada en la consola de Connect (búsqueda de contactos) y ver su transcripción.
@@ -75,15 +114,16 @@ El `ContactId` sirve para buscar la llamada en la consola de Connect (búsqueda 
 
 | Error | Qué significa | Qué hacer |
 |---|---|---|
-| `DestinationNotAllowedException` | El país del número no está permitido en Connect | Añadirlo en la instancia (Telephony, países permitidos para llamadas salientes) o usar otro número |
-| `AccessDeniedException` | Al perfil le falta algún permiso de Connect | Revisar los permisos de la sección 2 |
-| `ResourceNotFoundException` o `$FlujoNova` vacío | El flujo no existe con ese nombre o no está publicado | Comprobar en Connect que `vita-dev-callbot-flujo-checkin-nova` existe y está publicado |
-| `LimitExceededException` | Demasiadas llamadas a la vez (el máximo es 10 por instancia) | Esperar y reintentar |
 | Error de token o de SSO | La sesión ha caducado | Repetir `aws sso login --profile $Perfil` |
+| `AccessDenied` o `AccessDeniedException` | Al perfil le falta un permiso | Revisar la sección 1 |
+| `ResourceNotFoundException` al leer la pila o la Lambda | Perfil de otra cuenta o servicio sin desplegar | Revisar el perfil |
+| `ResourceNotFoundException` al llamar | El flujo o la instancia ya no existen | Comprobar en Connect que `vita-dev-callbot-flujo-checkin-nova` existe y está publicado |
+| `DestinationNotAllowedException` | El país del número no está permitido en Connect (los móviles británicos, +447, pueden estar bloqueados) | Revisar los países permitidos para llamadas salientes en la instancia o usar otro número |
+| `LimitExceededException` | Demasiadas llamadas a la vez | Esperar y reintentar |
 
-Si el teléfono suena pero no se oye nada o la llamada se corta enseguida, apunta el `ContactId` y revisa los registros del flujo en CloudWatch.
+Si el teléfono suena pero no se oye nada o la llamada se corta enseguida, apunta el `ContactId` y revisa los registros del flujo en CloudWatch (`/aws/connect/vita-dev-callbot`, `eu-central-1`).
 
 ## 6. Avisos
 
-- Cada llamada hace sonar un móvil y cuesta dinero en Connect. No la repitas en bucle.
-- Ten en cuenta que esta ruta se salta la lista blanca: llama solo a números de personas que hayan aceptado la prueba.
+- Cada llamada hace sonar un móvil y cuesta dinero. No la repitas en bucle.
+- No copies la clave, los identificadores ni el número de origen en documentos o mensajes.
