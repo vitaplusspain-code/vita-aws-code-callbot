@@ -173,8 +173,7 @@ def _emergencia(evento: object) -> dict[str, Any]:
     """Atiende el riesgo si lo hay; si no, cierra con el texto de error."""
     try:
         entrada = parsear_evento(evento)
-        # Límite conocido: aquí no hay contexto, así que el trato es siempre usted
-        # (ver `no_subir/proyecto/afinado-post-mvp.md`).
+        # Límite conocido: aquí no hay contexto, así que el trato es siempre usted.
         turno = turno_de_emergencia(entrada.texto, Trato.USTED)
         return construir_respuesta(turno, entrada.atributos)
     except Exception:  # último recurso: respuesta fija

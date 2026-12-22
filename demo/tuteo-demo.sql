@@ -8,7 +8,7 @@
 --   11  Carmen    12  Antonio    13  Remedios
 --
 -- Reaplicable: fija el mismo valor cada vez. Se aplica con scripts/aplicar_sql.py
--- (repo de infra), lo lanza Francisco (ver demo/README.md).
+-- (repo de infra), a mano (ver demo/README.md).
 -- Para deshacerlo: el mismo UPDATE con address_form = 'usted'.
 -- Sin cast con dos puntos dobles (la Data API los lee como parametro): CAST.
 
