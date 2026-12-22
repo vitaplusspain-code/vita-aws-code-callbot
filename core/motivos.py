@@ -38,8 +38,7 @@ _CIERRE = (
 
 FRASE_GENERICA = "Hemos recibido una alerta importante de tu familiar {persona}."
 
-# Frase por `alert.rule_id`. Se rellena cuando Jaime pase la lista de reglas
-# (duda 2 de la solicitud de la BD v1); hasta entonces todas usan la genérica.
+# Frase por `alert.rule_id`. Las reglas que no están aquí usan la genérica.
 # El único marcador admitido es `{persona}`; cualquier otro se lee tal cual.
 FRASES_POR_REGLA: Mapping[str, str] = MappingProxyType({})
 

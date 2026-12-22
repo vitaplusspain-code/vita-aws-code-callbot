@@ -67,7 +67,7 @@ class Alerta(BaseModel):
     def _normalizar_severidad(cls, valor: object) -> str:
         """Normaliza la severidad; una desconocida cuenta como crítica.
 
-        Mejor una llamada de más que un SOS perdido (se afina con Jaime). Solo
+        Mejor una llamada de más que un SOS perdido (se afina con VitaPlus). Solo
         se registra un código fijo: ni el valor recibido ni datos de la alerta.
         """
         if isinstance(valor, str):

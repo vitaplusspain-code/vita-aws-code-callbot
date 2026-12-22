@@ -29,7 +29,7 @@ __all__ = [
 # Los `rule_id` deben coincidir con `core/protocolos/catalogo.py` (el core está
 # en otra rama): un test lo comprueba en cuanto el módulo esté integrado.
 REGLA_CAIDA_RELOJ = "watch_alarm"
-# Provisional: depende de la respuesta de Jaime (J1) sobre el `rule_id` real.
+# Provisional: falta acordar con VitaPlus el `rule_id` definitivo.
 REGLA_INACTIVIDAD = "inactivity"
 REGLA_SALIDA_INESPERADA = "unexpected_exit"
 
