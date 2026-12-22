@@ -1,6 +1,6 @@
 [project]
 name = "vita-aws-code-callbot"
-version = "1.2.0.dev0"
+version = "1.1.2"
 description = "Lógica del callbot de VitaPlus: avisos que terminan en una llamada de Amazon Connect."
 requires-python = ">=3.13"
 
