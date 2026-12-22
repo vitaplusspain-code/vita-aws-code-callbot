@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.1 (sin publicar)
+
+Hotfix de documentación sobre la 1.1.0. No cambia el código de las Lambdas ni las plantillas: no hay que redesplegar. Pareja de `vita-aws-infra-callbot` 1.1.1.
+
+- **Manual de integración y contrato de la API:** tabla «Qué endpoint uso»; en producción las alertas entran por SNS, y `POST /avisos` queda para pruebas y para integrar mientras no exista la suscripción. Tabla de valores de `resultado` del `202` de `/pruebas`, ejemplo de llamada desde el servidor y cómo obtener la URL y la clave.
+- **Correcciones:** el resumen de las llamadas aún no se genera, la transcripción y el audio sí se guardan en S3, el saludo de cada tipo de llamada, la lista blanca en producción y el `rule_id` provisional de la inactividad.
+- **Guías de pruebas:** comando `Llamar <persona> <carril>`, que avisa si no se ha pedido la llamada, y sección para que el administrador obtenga la URL y la clave con SSO.
+- **README y documentos técnicos:** al día con la 1.1.0.
+- **Tests:** comprueban que el manual, el contrato y la guía de terminal coinciden con el código.
+
 ## 1.1.0 (2026-12-16)
 
 Conversación libre con Nova Sonic y cierre de la fase de pruebas del MVP. Pareja de `vita-aws-infra-callbot` 1.1.0.
