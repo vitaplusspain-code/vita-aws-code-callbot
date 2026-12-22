@@ -1,22 +1,83 @@
 # vita-aws-code-callbot
 
-Lógica en Python del callbot de VitaPlus. En la fase 1, un aviso (`POST /avisos`) hace que Amazon Connect llame al familiar y una voz de Polly le cuente el caso.
+Lógica en Python del callbot de VitaPlus, un servicio de cuidado de personas mayores. El callbot hace llamadas de voz con Amazon Connect: avisa a la familia ante una alerta, comprueba cómo está la persona mayor y conversa con ella. Se identifica siempre como asistente automático, no da consejos médicos y deriva al 112 ante una urgencia.
 
-La infraestructura (plantilla SAM y guía de despliegue) vive en el repo `vita-aws-infra-callbot`.
+La infraestructura (plantillas SAM y guía de despliegue) está en el repo [vita-aws-infra-callbot](https://github.com/vitaplusspain-code/vita-aws-infra-callbot).
+
+## Por dónde empiezo
+
+| Quiero… | Documento |
+|---|---|
+| Integrar la web o el backend de VitaPlus | [Manual de integración](docs/manual-integracion.md) y [contrato de la API](docs/contrato-api.md) |
+| Probar una llamada desde mi terminal, sin saber programar | [Guía de pruebas por terminal](docs/guia-pruebas-terminal.md) |
+| Llamar a cualquier número con mi sesión SSO (administrador de AWS de VitaPlus) | [Guía de pruebas con SSO](docs/guia-pruebas-sso-administrador.md) |
+| Desplegar | [`docs/DESPLIEGUE.md` del repo de infra](https://github.com/vitaplusspain-code/vita-aws-infra-callbot/blob/main/docs/DESPLIEGUE.md) |
+| Importar los flujos de Connect | [Aviso](connect/flujo-aviso.md), [check-in con Lex](connect/flujo-checkin.md) y [check-in con Nova Sonic](connect/nova/flujo-checkin-nova.md) |
+| Entender el escalado y las llamadas sin contestar | [Escalado al familiar](docs/escalado-familiar.md) y [llamada no contestada](docs/llamada-no-contestada.md) |
+| Ver la demo | [Frontal de demo](demo/README.md) |
+
+## Los tres carriles
+
+| Carril | Se activa con | A quién llama | Qué hace |
+|---|---|---|---|
+| `comprobacion` | Alerta de caída, inactividad o salida de zona | A la persona mayor y, si procede, a su familiar | Pregunta si está bien (protocolos P2, P3 y P4) |
+| `emergencia` | Alerta SOS | Al familiar de prioridad 1 | Le cuenta el caso con una voz de Polly |
+| `compania` | El horario (campos `call_time` y `call_days` del perfil) | A la persona mayor | Conversa con ella |
+
+- Los protocolos se activan con el parámetro `ProtocolosActivos` (`P2,P3,P4`). Sin él, la alerta avisa directamente al familiar.
+- El aviso por llamada no contestada necesita además `FinLlamadaActiva=true` (ver [llamada no contestada](docs/llamada-no-contestada.md)).
+- La conversación de compañía tiene dos modos (`ModoCheckin`): `guion` (Lex y Polly, por defecto) y `nova` (voz a voz con Nova Sonic).
+
+## Entradas
+
+| Entrada | Uso | Código |
+|---|---|---|
+| SNS, topic `vita-dev-alerts` (eu-west-1) | **Producción** de comprobación y emergencia. Lambda `vita-dev-callbot-avisar-sns`. La suscripción la crea y la filtra VitaPlus | `handlers/avisar_sns.py` |
+| `POST /avisos` con `alert_id` | Hace lo mismo que la entrada SNS. Para pruebas y para integrar mientras no exista la suscripción | `handlers/lanzar_llamada.py` |
+| Horario de EventBridge Scheduler | **Producción** de compañía, sin endpoint. Apagado por defecto (`CheckinEstado`) | `handlers/lanzar_checkin.py` |
+| `POST /pruebas` | Demo y botón de la web: los tres carriles. Apagado por defecto (`PruebasActivas`) | `handlers/pruebas.py` |
+
+Las demás Lambdas las invocan AWS o Connect durante la llamada o después de ella:
+
+| Código | Quién lo invoca | Qué hace |
+|---|---|---|
+| `handlers/conversacion.py` | Lex | Conversación del check-in y de los protocolos |
+| `handlers/fin_llamada.py` | EventBridge (fin del contacto) | Cierra llamadas sin conversación y escala |
+| `handlers/datos_sesion_nova.py` | Flujo de Nova | Pasa los datos de la persona a la conversación |
+| `handlers/herramientas_nova.py` | Flujo de Nova | Recoge la emergencia y la encola |
+| `handlers/escalado_nova.py` | La anterior, en asíncrono | Llama al familiar |
+| `handlers/extraccion.py` | Contact Lens o S3 | Resume la llamada y guarda los indicadores ([prompt](prompts/extraccion-v1.md)) |
+
+## Estado
+
+La versión 1.1.0 está desplegada en desarrollo y se probó el 16/12/2026: los tres carriles, una emergencia durante una conversación de compañía y la transcripción y el audio en S3. El resumen con Claude Haiku está implementado, pero no se genera hasta rellenar en la cuenta de AWS el formulario de caso de uso de Anthropic en Bedrock. La versión 1.1.1 solo cambia documentación.
+
+## Regiones
+
+| Región | Qué hay |
+|---|---|
+| `eu-west-1` (Irlanda) | API, entrada por SNS, lanzador y datos (Aurora) |
+| `eu-central-1` (Frankfurt) | Amazon Connect y todo lo que Connect invoca (Lex y sus Lambdas, Nova) |
 
 ## Estructura
 
-- `core/`: lógica pura, sin AWS (aviso, casos, mensaje SSML, lista blanca).
-- `adapters/`: lo único que habla con AWS (Connect) y los repositorios de datos.
-- `handlers/`: puntos de entrada de las Lambdas.
-- `tests/`: pruebas con pytest. Ninguna hace llamadas de red: AWS se simula con `botocore.stub.Stubber`.
-- `events/`: eventos de ejemplo para `sam local invoke`.
-- `connect/`: [flujo de Amazon Connect](connect/flujo-aviso.md) que lee el aviso al familiar, en JSON importable y como guía para crearlo a mano.
-- `docs/`: [contrato de la API de avisos y de la entrada por SNS](docs/contrato-api.md).
+| Carpeta | Contenido |
+|---|---|
+| `core/` | Lógica pura, sin AWS. Los protocolos están en `core/protocolos/` |
+| `adapters/` | Lo único que habla con AWS |
+| `handlers/` | Puntos de entrada de las Lambdas |
+| `connect/` | Flujos de Amazon Connect (JSON y guía) y, en `nova/`, el de Nova Sonic y su prompt |
+| `prompts/` | Prompt de la extracción |
+| `demo/` | Frontal de demo en Streamlit y datos de ejemplo |
+| `docs/` | Manuales, guías y diseño |
+| `events/` | Eventos de ejemplo para `sam local invoke` |
+| `scripts/` | Utilidades (rellenar el flujo de Nova) |
+| `tests/` | Pruebas con pytest, sin llamadas de red |
+| `simulador.py` | Conversación en texto, en local |
 
-Entradas: `POST /avisos` (`handlers/lanzar_llamada.py`, pruebas y demo) y el topic SNS `vita-dev-alerts` (`handlers/avisar_sns.py`, la de producción; decisión 42). Ambas llaman a `handlers/servicio_aviso.py`.
+## Qué no se sube al repo
 
-Este repo es público: no contiene teléfonos, identificadores de cuenta o de Connect ni datos de personas. Todo eso llega por variables de entorno desde la plantilla.
+Teléfonos, ARN, claves, identificadores de cuenta o de Connect, ni datos de personas reales. Los valores llegan por parámetros del despliegue y variables de entorno. Las copias rellenas van en ficheros `*.local.*`, que git ignora (ver `.gitignore`).
 
 ## Entorno local
 
@@ -35,21 +96,24 @@ python -m venv .venv
 
 ## Comprobaciones
 
+Con el entorno virtual activado:
+
 ```bash
 ruff check .
 ruff format --check .
 pytest --cov=core --cov=adapters --cov=handlers --cov-fail-under=80
 ```
 
-El estilo es PEP 8, comprobado con ruff (configuración en `pyproject.toml`).
+Ningún test hace llamadas de red: AWS se simula con `botocore.stub.Stubber` o con dobles. El estilo es PEP 8, con ruff (configuración en `pyproject.toml`).
 
-## Simulador de la conversación diaria
+## Simulador de la conversación
 
-Para probar el guion de la conversación con la persona mayor sin AWS ni red, desde la raíz del repo:
+Prueba el guion del check-in sin AWS ni red, desde la raíz del repo:
 
 ```bash
 .venv/Scripts/python -m simulador                          # Carmen, trato de usted
 .venv/Scripts/python -m simulador --nombre Luis --trato tu
+.venv/Scripts/python -m simulador --protocolo P2           # llamada de un protocolo (P2, P3 o P4)
 ```
 
-Imprime lo que diría el callbot, lee tus respuestas y, al terminar, muestra las observaciones que se guardarían y la señal de riesgo si la hay. `Ctrl+C` o fin de entrada salen sin error. También admite entrada por tubería (una respuesta por línea).
+Imprime lo que diría el callbot, lee tus respuestas y, al terminar, muestra lo que se guardaría. `Ctrl+C` o el fin de la entrada salen sin error. Admite entrada por tubería (una respuesta por línea).
